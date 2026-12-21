@@ -7,80 +7,40 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-gateway/actions/workflows/ci.yml)
 
-**Keep agents off the public internet.** Soulsteads lets an isolated agent use an external service through specific operations you approve. In the restricted deployment, the workload’s network rules allow it to reach the gateway and block direct internet egress, including public DNS. The gateway opens its own HTTPS connection to the configured vendor destination.
+**Let an agent check a build or request a release without handing it a vendor API key.**
 
-**Agents never receive the vendor’s API key.** Each agent gets a short-lived gateway key scoped to its permitted operations. Provider keys, passwords, and session cookies stay inside the trusted gateway and credential service. An operator can revoke one agent without rotating a shared provider key.
-
-For example, a release agent can check a build automatically and request a production promotion that needs two approvers. It cannot open an arbitrary URL, contact the build service directly, or take the vendor credential to another machine.
-
-Use **Gateway** when an agent needs controlled access to an outside service, such as checking a build. Use [Model Router](https://github.com/soulsteads/soulsteads-model-router) when an application needs one endpoint for the model servers you already run. Gateway is not a model server or a general-purpose web proxy.
-
-See [how to read the policy dashboard](docs/operator-console.md#read-the-policy-dashboard) to inspect workload decisions, protection coverage, and the rules behind each operation.
+Decide which outside actions each agent can take. A routine status check can run automatically, while a production promotion can wait for approval. Credentials stay on the Gateway side, and you can revoke one agent’s access without changing the vendor key for everyone.
 
 [![An isolated agent requests an action. Gateway policy allows it automatically, waits for human approval, or denies it. The gateway uses the provider key for permitted calls; the agent never receives it.](docs/diagrams/gateway-overview.svg)](docs/diagrams/gateway-overview.svg)
 
 ## Gateway in action
 
-See which operations a workload can run and where a human must approve. This desktop view shows the release agent’s policy in a demo gateway, including a production promotion that needs two operators.
+See which operations a workload can run and where a human must approve. This desktop view shows the release agent’s policy in a demo gateway, including a production promotion that needs two operators. [Learn to read the dashboard](docs/operator-console.md#read-the-policy-dashboard).
 
 ![Gateway’s desktop policy dashboard for a demo release agent, showing allowed, approval-required, and denied operations.](assets/gateway-policy-dashboard.jpg)
 
-<a name="what-you-can-control"></a>
-
 ## What you can do
 
-| Capability | What it gives you |
-| --- | --- |
-| Scoped workload access | An agent requests enrollment using its workload certificate. An owner verifies its fingerprint and grants access to named operations. Restrict network egress independently so the workload must use the gateway. Revoke a key or suspend an identity from the console. |
-| Human and automatic decisions | Choose deny, approval, or automatic execution per operation. For sensitive changes, require two distinct approvers and enforce daily budgets. Optionally review automatic requests with a local decision model. |
-| Vault-backed authentication | Enable Bitwarden or Vaultwarden autofill for a specific operation. Use HTTP Basic, an API key, bearer token, session cookie, OAuth client credentials, or a supported website sign-in form. Passwords and cookies stay on the gateway side. |
-| Request and response controls | Pin the destination and method, constrain the request, and project provider responses into approved fields. Extend either direction with a policy plugin running on a private Unix socket. |
-| Operator visibility | Inspect effective permissions, preview and roll back policy changes, and trace an action across model review, approval, and dispatch. Durable mutation receipts help an operator reconcile an interrupted call before retrying. |
+- **Grant the action, not the account.** Give each agent access to specific operations, not a shared login.
+- **Stay in the loop on sensitive changes.** Require human approval where it matters and inspect what was allowed, denied, or sent.
+- **Keep isolated agents isolated.** Configure the workload’s network separately to block direct internet access. Installing Gateway alone does not change that network.
+
+### What this looks like in practice
+
+**Let a release agent watch a build without giving it the keys to production.** Allow build-status checks to run automatically. When the agent requests a production promotion, require two people to approve it. Requests for actions outside the policy are denied, and you can see each decision in the console.
+
+**Turn off access for one agent without interrupting the rest.** Give each worker its own Gateway key. If a temporary worker finishes its job, revoke just that worker’s access. Other workers keep using their own keys, and you don’t need to rotate the provider’s credentials just to retire that worker.
+
+**Return only what the agent needs.** If a job only needs a build’s status, an operator can configure the response to expose that field instead of handing over the full provider response.
+
+Gateway controls outside service actions; [Model Router](https://github.com/soulsteads/soulsteads-model-router) routes requests to model servers. Neither requires the other.
 
 ## Try it
 
-On a Linux machine with systemd, Git and Rust, start a gateway for your user. The installer builds the binary if needed, creates local credentials, and starts the service.
+[Start the private console](docs/service.md) and inspect the example operations. For an isolated workload, follow the [restricted deployment guide](docs/containers.md#restricted-docker-deployment).
 
-```sh
-git clone https://github.com/soulsteads/soulsteads-agent-gateway.git
-cd soulsteads-agent-gateway
-./scripts/install-service.sh --user install
-```
-
-Open the console URL printed by the installer, create your owner account, and use the **Policy dashboard** to inspect the sample workload’s operations. **Workload keys** is where you enroll an agent or issue its scoped access. For a machine-wide service, use `sudo ./scripts/install-service.sh --system install`. [Service setup, update and removal](docs/service.md)
-
-On macOS, use the [per-user launchd setup](docs/service.md#macos-launchagent).
-
-### Native packages
-
-The native workflow qualifies Linux x86-64 and ARM64 and macOS Intel and
-Apple silicon. It runs on pull requests and can be dispatched manually against
-an exact main commit. Each runner checks the extracted executable. Linux
-runners also install and run their respective Debian package. The collector
-verifies checksums, architecture, notices, and the common source provenance
-before retaining the aggregate in GitHub Actions.
-
-Use the [native release and install guide](docs/native-releases.md) to choose
-an archive, check the Linux runtime requirements, and install the CLI. The
-native payload contains the project's license, notices, locked dependency
-licenses and corresponding MPL source locations. Hosted artifacts are
-qualification evidence. Public availability is recorded on the repository's
-GitHub Releases page after separate release staging.
-
-Build and smoke a local candidate on the target operating system and architecture.
-
-```sh
-cargo build --locked --release
-bash scripts/native-package.sh target/release/soulsteads-agent-gateway /path/to/output
-```
-
-To verify **network isolation**, run the disposable Docker Compose smoke test. It performs a live GitHub read through the gateway and checks that the isolated workload cannot reach GitHub directly.
-
-```sh
-bash scripts/smoke.sh
-```
-
-For a production workload, follow the [restricted deployment guide](docs/containers.md#restricted-docker-deployment) and review the [qualification results](docs/qualification.md). Installing the gateway service alone leaves workload networking under your existing configuration.
+<a name="what-you-can-control"></a><a name="native-package-candidate-status"></a><a name="native-packages"></a>
+[Access controls and smoke checks](docs/setup-and-verification.md) · [Native packages](docs/native-releases.md) · [Contributing](CONTRIBUTING.md)
 
 ## Guides
 
