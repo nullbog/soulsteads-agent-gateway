@@ -2,7 +2,7 @@
 
 ![Agent Gateway — Decide what gets through.](assets/masthead.svg)
 
-**[Quick start](#try-it) · [Deployment](docs/containers.md) · [Operator guide](docs/operator-console.md) · [Qualification results](docs/qualification.md) · [All guides](docs/guide.md)**
+**[Quick start](#install-gateway) · [Deployment](docs/containers.md) · [Operator guide](docs/operator-console.md) · [Qualification results](docs/qualification.md) · [All guides](docs/guide.md)**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-gateway/actions/workflows/ci.yml)
@@ -35,9 +35,23 @@ See which operations a workload can run and where a human must approve. This des
 
 Gateway controls outside service actions; [Model Router](https://github.com/soulsteads/soulsteads-model-router) routes requests to model servers. Neither requires the other.
 
-## Try it
+<a name="try-it"></a>
 
-[Start the private console](docs/service.md) and inspect the example operations. For an isolated workload, follow the [restricted deployment guide](docs/containers.md#restricted-docker-deployment).
+## Install Gateway
+
+**Bash**
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-gateway/main/install.sh | bash)
+```
+
+**Homebrew** (with the [Soulsteads tap](https://github.com/soulsteads/soulsteads/blob/main/docs/HOMEBREW.md))
+
+```bash
+brew install soulsteads/tools/soulsteads-agent-gateway
+```
+
+Both install the released CLI without cloning the repo. Next, [set up your policy, install the user service, and create an owner account](docs/first-run.md). Your configuration and accounts stay on disk across restarts.
 
 <a name="what-you-can-control"></a><a name="native-package-candidate-status"></a><a name="native-packages"></a>
 [Access controls and smoke checks](docs/setup-and-verification.md) · [Native packages](docs/native-releases.md) · [Contributing](CONTRIBUTING.md)
