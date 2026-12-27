@@ -329,6 +329,12 @@ summary { cursor: pointer; color: var(--brand-strong); font-weight: 660; padding
 .route-details { padding: .78rem 1rem; }
 .route-controls { display: flex; flex-wrap: wrap; gap: .34rem; padding: 0; margin-top: .55rem; list-style: none; }
 .items .route-controls li { border: 1px solid #c6d7e6; border-radius: .35rem; padding: .13rem .43rem; background: #edf3f8; color: #34536d; font-size: .8rem; }
+.decision-active { display: flex; align-items: start; justify-content: space-between; gap: .65rem; padding: .7rem .85rem; margin-block-end: 1rem; }
+.decision-active > div { display: grid; min-width: 0; gap: .16rem; overflow-wrap: anywhere; }
+.decision-active > div span, #decision-endpoint-help { color: var(--muted); font-size: .83rem; }
+#decision-endpoint-help { margin-block: .35rem .7rem; }
+.decision-probes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+.decision-probes li { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .decision-wide { width: 100%; }
 #decision-config, #decision-operations fieldset, #decision-outcomes .rule { min-width: 0; }
 #decision-config .check, #decision-operations .check { display: flex; align-items: center; gap: .48rem; }
@@ -366,7 +372,7 @@ summary { cursor: pointer; color: var(--brand-strong); font-weight: 660; padding
   .mode-filter .icon { display: block; }
 }
 @media (max-width: 37rem) {
-  .decision-outcome, .route-filters { grid-template-columns: minmax(0, 1fr); }
+  .decision-outcome, .decision-probes, .route-filters { grid-template-columns: minmax(0, 1fr); }
   .route-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .operation-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .operation-row > :first-child { grid-column: 1 / -1; }

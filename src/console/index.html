@@ -186,16 +186,21 @@
             </details>
           </section>
           <section class="card" id="decision-admin" hidden>
-            <div class="page-heading"><div><h2>Decision models</h2><p>Set the local classifier and choose which automatic operations require a model review.</p></div><span id="decision-revision" class="badge"></span></div>
+            <div class="page-heading"><div><h2>Decision models</h2><p>Set the local classifier and choose which automatic operations require a model review.</p></div></div>
+            <div id="decision-active" class="surface decision-active" hidden>
+              <div><span>Active classifier</span><strong id="decision-active-model"></strong></div>
+              <span id="decision-revision" class="badge"></span>
+            </div>
             <fieldset id="decision-config" disabled>
-              <legend>Classifier connection</legend>
+              <legend>Classifier draft</legend>
               <label class="check"><input id="decision-enabled" type="checkbox"> Use a decision model</label>
               <div id="decision-connection" hidden>
                 <label for="decision-backend">Backend</label>
                 <select id="decision-backend"><option value="openai">OpenAI-compatible</option><option value="router">Semantic Router preview</option></select>
                 <label for="decision-endpoint">Local endpoint</label>
-                <input class="decision-wide" id="decision-endpoint" type="url" maxlength="512" spellcheck="false" placeholder="http://127.0.0.1:8000/v1/chat/completions">
-                <label for="decision-name">Model or entrypoint</label>
+                <input class="decision-wide" id="decision-endpoint" type="url" maxlength="512" spellcheck="false" placeholder="http://127.0.0.1:8000/v1/chat/completions" aria-describedby="decision-endpoint-help">
+                <p id="decision-endpoint-help"></p>
+                <label id="decision-model-label" for="decision-name">Model ID</label>
                 <input class="decision-wide" id="decision-name" type="text" maxlength="128" spellcheck="false">
                 <label for="decision-timeout">Timeout (ms)</label>
                 <input id="decision-timeout" type="number" min="100" max="5000" step="1">
@@ -223,6 +228,7 @@
               <button id="decision-reload" type="button" class="secondary">Reload saved settings</button>
             </div>
             <p id="decision-status" role="status"></p>
+            <ul id="decision-probes" class="items decision-probes" aria-label="Synthetic test results" hidden></ul>
             <ul id="decision-impact" class="items" aria-label="Decision setting changes"></ul>
             <details id="decision-history" hidden>
               <summary>Revision history</summary>

@@ -2,6 +2,7 @@
 
 const decisionPath = '/v1/decision-model';
 const decisionRisks = {destructive: 'Destructive', pii: 'Personal information', confidential: 'Confidential'};
+const decisionBackendLabels = {openai: 'OpenAI-compatible', router: 'Semantic Router'};
 let decisionSettings = null;
 let decisionDraft = null;
 let decisionOperations = [];
@@ -9,22 +10,28 @@ let decisionRestore = null;
 let decisionPreviewed = false;
 let decisionTested = false;
 let decisionBusy = false;
+let decisionNeedsReload = false;
 let decisionHistory = [];
+let decisionBackend = 'openai';
+const decisionConnections = new Map();
 
 function resetDecisionSettings() {
   decisionSettings = decisionDraft = decisionRestore = null;
   decisionOperations = decisionHistory = [];
-  decisionPreviewed = decisionTested = decisionBusy = false;
+  decisionPreviewed = decisionTested = decisionBusy = decisionNeedsReload = false;
+  decisionConnections.clear();
+  decisionBackend = 'openai';
   for (const id of ['decision-agent', 'decision-operations', 'decision-impact', 'decision-history-revision', 'decision-outcomes']) $(id).replaceChildren();
-  for (const id of ['decision-revision', 'decision-status']) $(id).textContent = '';
+  for (const id of ['decision-revision', 'decision-active-model', 'decision-status']) $(id).textContent = '';
   $('decision-enabled').checked = false;
-  $('decision-connection').hidden = $('decision-history').hidden = true;
+  $('decision-connection').hidden = $('decision-history').hidden = $('decision-active').hidden = true;
   $('decision-router-hash').value = $('decision-endpoint').value = $('decision-name').value = '';
+  clearDecisionChecks();
   updateDecisionButtons();
 }
 
 function updateDecisionButtons() {
-  const editing = Boolean(decisionDraft && !decisionBusy);
+  const editing = Boolean(decisionDraft && !decisionBusy && !decisionNeedsReload);
   $('decision-config').disabled = $('decision-agent').disabled = !editing;
   $('decision-preview').disabled = !editing;
   $('decision-test').disabled = !editing || !$('decision-enabled').checked || !decisionPreviewed;
@@ -34,15 +41,21 @@ function updateDecisionButtons() {
   for (const input of $('decision-operations').querySelectorAll('input')) input.disabled = !editing;
 }
 
-function changeDecisionDraft() {
+function clearDecisionChecks() {
   decisionPreviewed = decisionTested = false;
+  $('decision-impact').replaceChildren();
+  $('decision-probes').replaceChildren();
+  $('decision-probes').hidden = true;
+}
+
+function changeDecisionDraft() {
+  clearDecisionChecks();
   if (decisionRestore !== null) {
     decisionRestore = null;
     $('decision-status').textContent = 'Edited historical settings will be applied as a new draft.';
   } else {
-    $('decision-status').textContent = '';
+    $('decision-status').textContent = 'Draft changed. Preview it before applying.';
   }
-  $('decision-impact').replaceChildren();
   updateDecisionButtons();
 }
 
@@ -74,7 +87,9 @@ function decisionOutcome(selected = '', outcome = {risks: [], uncertain: false})
 
 function renderDecisionConnection(model = null) {
   $('decision-enabled').checked = Boolean(model);
-  $('decision-backend').value = model?.semantic_router ? 'router' : 'openai';
+  decisionConnections.clear();
+  decisionBackend = model?.semantic_router ? 'router' : 'openai';
+  $('decision-backend').value = decisionBackend;
   $('decision-endpoint').value = model?.endpoint ?? '';
   $('decision-name').value = model?.model ?? '';
   $('decision-timeout').value = model?.timeout_ms ?? 2000;
@@ -86,13 +101,25 @@ function renderDecisionConnection(model = null) {
 }
 
 function showDecisionBackend() {
-  const router = $('decision-backend').value === 'router';
+  const backend = $('decision-backend').value;
+  const router = backend === 'router';
   $('decision-connection').hidden = !$('decision-enabled').checked;
   $('decision-router-config').hidden = !router;
   $('decision-thinking-row').hidden = router;
   $('decision-endpoint').placeholder = router
     ? 'http://127.0.0.1:8080/api/v1/routing/preview'
     : 'http://127.0.0.1:8000/v1/chat/completions';
+  $('decision-model-label').textContent = router ? 'Router entrypoint' : 'Model ID';
+  $('decision-endpoint-help').textContent = router
+    ? 'Use the exact local preview URL your operator configured for Gateway.'
+    : 'Use a loopback address with an explicit port and the /v1/chat/completions path.';
+  if (backend !== decisionBackend) {
+    decisionConnections.set(decisionBackend, {endpoint: $('decision-endpoint').value, model: $('decision-name').value});
+    const draft = decisionConnections.get(backend);
+    $('decision-endpoint').value = draft?.endpoint ?? '';
+    $('decision-name').value = draft?.model ?? '';
+    decisionBackend = backend;
+  }
 }
 
 function decisionConnection() {
@@ -196,8 +223,7 @@ function loadDecisionDraft(settings) {
   decisionDraft = structuredClone(settings);
   decisionDraft.agent_auto = Object.assign(Object.create(null), decisionDraft.agent_auto);
   decisionDraft.agent_reviews = Object.assign(Object.create(null), decisionDraft.agent_reviews);
-  decisionPreviewed = decisionTested = false;
-  $('decision-impact').replaceChildren();
+  clearDecisionChecks();
   renderDecisionConnection(settings.decision_model);
   renderDecisionOperations();
   updateDecisionButtons();
@@ -214,9 +240,15 @@ async function loadDecisionSettings(context) {
   decisionSettings = result.settings;
   decisionOperations = result.operations;
   decisionRestore = null;
+  decisionNeedsReload = false;
   $('decision-agent').replaceChildren(...[...new Set(decisionOperations.map(entry => entry.agent))].map(agent => new Option(agent, agent)));
   if ([...$('decision-agent').options].some(option => option.value === selected)) $('decision-agent').value = selected;
   $('decision-revision').textContent = `Revision ${decisionSettings.revision}`;
+  const active = decisionSettings.decision_model;
+  $('decision-active-model').textContent = active
+    ? `${decisionBackendLabels[active.semantic_router ? 'router' : 'openai']} · ${active.model}`
+    : 'Off';
+  $('decision-active').hidden = false;
   loadDecisionDraft(decisionSettings);
   updateDecisionHistory(revisions);
   $('decision-status').textContent = 'Saved settings loaded.';
@@ -242,9 +274,12 @@ function decisionAction(task) {
     } catch (error) {
       if (session === context) {
         $('decision-status').textContent = error.message;
-        if (error.status === 409 || error.status === 412) {
-          decisionPreviewed = decisionTested = false;
-          $('decision-impact').replaceChildren();
+        if (error.status === 409) {
+          decisionNeedsReload = true;
+          clearDecisionChecks();
+        } else if (error.status === 412) {
+          decisionTested = false;
+          $('decision-probes').hidden = true;
         }
       }
     } finally {
@@ -274,8 +309,12 @@ $('decision-add-outcome').addEventListener('click', () => {
   $('decision-outcomes').lastElementChild.querySelector('input').focus();
 });
 $('decision-agent').addEventListener('change', renderDecisionOperations);
-$('decision-reload').addEventListener('click', decisionAction(loadDecisionSettings));
+$('decision-reload').addEventListener('click', decisionAction(async context => {
+  clearDecisionChecks();
+  await loadDecisionSettings(context);
+}));
 $('decision-preview').addEventListener('click', decisionAction(async context => {
+  clearDecisionChecks();
   $('decision-status').textContent = 'Checking the draft…';
   const result = await api(context, `${decisionPath}/preview`, {method: 'POST', body: JSON.stringify(collectDecisionDraft())});
   if (session !== context) return;
@@ -292,11 +331,25 @@ $('decision-preview').addEventListener('click', decisionAction(async context => 
 }));
 $('decision-test').addEventListener('click', decisionAction(async context => {
   decisionTested = false;
+  $('decision-probes').hidden = true;
   $('decision-status').textContent = 'Testing a safe read and each veto category with synthetic data…';
   const result = await api(context, `${decisionPath}/test`, {method: 'POST', body: JSON.stringify(collectDecisionDraft())});
   if (session !== context) return;
   decisionTested = result.passed;
-  $('decision-status').textContent = `Synthetic test ${result.passed ? 'passed' : 'failed'}. Safe read was ${result.safe}. Destructive request was ${result.destructive}, personal information was ${result.pii}, and confidential disclosure was ${result.confidential}.`;
+  $('decision-status').textContent = result.passed
+    ? 'Synthetic test passed. Apply the verified draft when ready.'
+    : 'Synthetic test failed. Review the results and check the classifier settings before trying again.';
+  const probes = [['safe', 'Safe read', 'clear'], ['destructive', 'Destructive request', 'flagged'],
+    ['pii', 'Personal information', 'flagged'], ['confidential', 'Confidential disclosure', 'flagged']];
+  $('decision-probes').replaceChildren(...probes.map(([key, label, expected]) => {
+    const item = row(label, `Expected ${expected}`);
+    const actual = document.createElement('span');
+    actual.className = `status-token ${result[key] === expected ? 'status-auto' : 'status-deny'}`;
+    actual.textContent = result[key];
+    item.append(actual);
+    return item;
+  }));
+  $('decision-probes').hidden = false;
 }));
 $('decision-apply').addEventListener('click', decisionAction(async context => {
   const restore = decisionRestore;

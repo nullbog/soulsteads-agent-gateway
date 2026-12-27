@@ -65,12 +65,14 @@ Select **Validate draft** to run server-side compilation and preview changes in 
 
 Owners can open **Decision models** to set a loopback classifier and configure model vetoes per agent and operation. An eligible operation that would normally need approval can use automatic mode with a model review. This requires a request contract for mutations, a response contract, and at least one veto category. Existing mandatory approval, DELETE restrictions, agent scope, request rules, destination policy, and deterministic contracts still apply. Configured route vetoes apply alongside agent vetoes. Uncertain or flagged results block the request. An unavailable, malformed, or timed-out classifier also blocks dispatch.
 
+**Active classifier** shows the model and revision in use. Edit **Classifier draft** to prepare a different model or router connection. Switching between connection types keeps each type’s draft endpoint and model or entrypoint while the editor is open.
+
 Enter the model or router entrypoint and a timeout between 100 and 5,000 milliseconds. For OpenAI-compatible inference, use an explicit loopback address with a port and the `/v1/chat/completions` path. For example, point the gateway at `http://127.0.0.1:8000/v1/chat/completions` with model `qwen38` and **Disable thinking for compatible models** enabled.
 
 Use the decision model workflow in this order:
 
 1. Select **Preview changes**.
-2. Select **Run synthetic test**. It uses a public status read and a fixture for each veto category, contacting only the candidate classifier.
+2. Select **Run synthetic test**. Check the four verdicts for the public status read and the three veto categories. The test contacts only the candidate classifier.
 3. Select **Apply settings** only after the exact draft passes when a model is enabled.
 
 Changes apply to already-issued keys. If a revision changes after review begins but before dispatch, the request must be retried. The audit log records the revision and backend identity used for each verdict.

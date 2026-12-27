@@ -752,8 +752,18 @@ function renderAuth() {
         if (status && session === ctx) ssoEnabled = status.sso;
       }
     } catch (error) {
-      if (setup && error.status === 409 && !session) await showAuth();
-      notice(error.message, true);
+      if (setup && !session && error.status === 409) {
+        await showAuth();
+        if (authMode === 'login') {
+          notice('The owner account is ready. Sign in with your owner username and password.');
+          panel.querySelector('[autocomplete="username"]')?.focus();
+        }
+      } else if (setup && !session && error.status === 401) {
+        notice('Enter the one-time enrollment code from the Gateway host and try again.', true);
+        bootstrap.focus();
+      } else {
+        notice(error.message, true);
+      }
     } finally {
       signingIn = submit.disabled = false;
     }
