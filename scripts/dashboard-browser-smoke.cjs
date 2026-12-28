@@ -54,18 +54,18 @@ async function main() {
     child=spawn(path.resolve(exe),[cfg],{stdio:['ignore','ignore','inherit'],env:{...Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('GATEWAY_'))),GATEWAY_ADMIN_KEY:setupKey,GATEWAY_ADMIN_BIND:'127.0.0.1:'+http,GATEWAY_AGENT_BIND:'127.0.0.1:'+agent,GATEWAY_OPERATOR_DB:path.join(dir,'state.sqlite')}});
     for(let i=0;i<100;i++){
       if(child.exitCode!==null)throw Error('Gateway did not start');
-      try{if((await fetch(base+'/healthz')).ok)break;}catch{}
+      try{if((await fetch(base+'/v1/auth/status')).ok)break;}catch{}
       await new Promise(resolve=>setTimeout(resolve,50));
     }
     browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,chromiumSandbox:true});
     const page=await browser.newPage({viewport:{width:1440,height:1024}});
     const errors=[];page.on('pageerror',err=>errors.push(err.message));
     await page.addInitScript({content:axe.source});await page.goto(base+'/console');
-    await page.locator('#auth-panel').getByLabel('Bootstrap key').fill(setupKey);
+    await page.locator('#auth-panel').getByLabel('One-time enrollment code').fill(setupKey);
     await page.locator('#auth-panel').getByLabel('Username',{exact:true}).fill('release-owner');
     await page.locator('#auth-panel').getByLabel('Password',{exact:true}).fill('fixture-browser-setup-only-2026');
     const setupResponse=page.waitForResponse(response=>response.url()===base+'/v1/auth/setup');
-    await page.getByRole('button',{name:'Create owner'}).click();
+    await page.getByRole('button',{name:'Create account'}).click();
     const owner=await setupResponse;
     assert.equal(owner.status(),201);
     const {token}=await owner.json();
@@ -183,15 +183,24 @@ async function main() {
     await page.getByRole('link',{name:'Workload keys',exact:true}).click();
     await page.locator('#agent').selectOption('release-agent');
     assert.equal(await page.locator('#scopes input[value="check-release"]').count(),0);
+    const issueKey = page.getByRole('button',{name:'Issue key',exact:true});
+    await page.locator('#key-capacity').getByText(/No key capacity at last refresh/).waitFor();
+    assert(await issueKey.isDisabled(), 'inventory already shows the selected workload has no key capacity');
+    await page.setViewportSize({width:320,height:800});
+    assert(await issueKey.isDisabled());
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     page.once('dialog',dialog=>dialog.accept());
     const [revoked]=await Promise.all([
       page.waitForResponse(res=>res.url()===base+'/v1/keys/'+blockedId&&res.request().method()==='DELETE'),
       page.locator('#key-list li').filter({hasText:`release-agent · ${blockedId}`}).getByRole('button',{name:'Revoke',exact:true}).click()
     ]);
     assert.equal(revoked.status(),204);
+    await page.locator('#key-capacity').waitFor({state:'hidden'});
+    assert(await issueKey.isEnabled(), 'revocation frees capacity and enables issuance after refresh');
     const reopened=await inventory();
     assert(!reopened.keys.some(key=>key.id===blockedId));
     assert.equal(reopened.agents.find(agent=>agent.name==='release-agent').has_key_capacity,true);
+    await page.setViewportSize({width:1440,height:1024});
     await page.getByRole('link',{name:'Dashboard',exact:true}).click();
     await workloadSetup.waitFor({state:'visible'});
     console.log('No eligible workload: three POSTs returned 429; manual revocation returned 204 and restored the shortcut.');

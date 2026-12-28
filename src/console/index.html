@@ -135,6 +135,7 @@
             <form id="issue" class="editor-surface">
               <h3>Issue a key</h3><p>Deliver the one-time token over a trusted channel.</p>
               <label for="agent">Agent identity</label><select id="agent" required></select>
+              <p id="key-capacity" role="status" hidden></p>
               <fieldset><legend>Allowed operations</legend><div id="scopes" class="scopes"></div></fieldset>
               <label for="ttl">Lifetime in seconds</label>
               <div class="actions"><input id="ttl" type="number" required min="1" max="3600" value="300"><button id="issue-button" data-icon="plus" type="submit">Issue key</button></div>

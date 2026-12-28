@@ -149,6 +149,12 @@ function issuableWorkloadRoutes(agent, destinations) {
 function renderScopes(keep = []) {
   const agent = data.agents.find(item => item.name === $('agent').value);
   const routes = issuableWorkloadRoutes(agent, permittedDestinations(data.routes));
+  const atCapacity = routes.length > 0 && agent.has_key_capacity === false;
+  const capacity = $('key-capacity');
+  capacity.hidden = !atCapacity;
+  capacity.textContent = atCapacity
+    ? 'No key capacity at last refresh. Select another agent, or refresh inventory after a key expires or is revoked.'
+    : '';
   $('scopes').replaceChildren();
   for (const route of routes) {
     const label = document.createElement('label');
@@ -160,7 +166,7 @@ function renderScopes(keep = []) {
     label.append(input, ` ${route} · ${mode}`);
     $('scopes').append(label);
   }
-  $('issue-button').disabled = !routes.length;
+  $('issue-button').disabled = !routes.length || atCapacity;
 }
 
 function render(inventory) {
@@ -596,6 +602,7 @@ async function mutate(path, options, message, onSuccess = () => {}) {
 $('agent').addEventListener('change', () => renderScopes());
 $('issue').addEventListener('submit', event => {
   event.preventDefault();
+  if ($('issue-button').disabled) return;
   const routes = Array.from($('scopes').querySelectorAll('input:checked'), input => input.value);
   if (!routes.length) { notice('Select at least one allowed operation.', true); return; }
   clearKey();
@@ -623,7 +630,10 @@ $('deny').addEventListener('click', () => {
   }
 });
 $('close-preview').addEventListener('click', () => clearPreview(true));
-$('dismiss').addEventListener('click', () => { clearKey(); $('issue-button').focus(); });
+$('dismiss').addEventListener('click', () => {
+  clearKey();
+  ($('issue-button').disabled ? $('agent') : $('issue-button')).focus();
+});
 $('lock').addEventListener('click', () => session?.role ? signOut() : lock());
 $('refresh').addEventListener('click', async () => {
   if (!session || busy) return;
