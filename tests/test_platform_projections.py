@@ -1,5 +1,8 @@
 """Product acceptance for approved shared build-only projections."""
+import hashlib
+import json
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -13,6 +16,27 @@ PACKAGE = runpy.run_path(str(ROOT / "scripts/package-deb.py"))
 
 
 class SharedProjections(unittest.TestCase):
+    def test_fresh_checkout_verifier_covers_the_exact_packaged_components(self):
+        source = (ROOT / "scripts/verify-platform-source.sh").read_text()
+        bundle = ROOT / "vendor/soulsteads-platform"
+        raw = (bundle / "components.json").read_bytes()
+        manifest = json.loads(raw)
+        self.assertCountEqual(re.findall(r"--component (\S+)", source), manifest["components"])
+        self.assertEqual(
+            re.search(r"(?m)^PLATFORM_COMMIT=([0-9a-f]{40})$", source)[1],
+            manifest["source_commit"],
+        )
+        self.assertEqual(
+            re.search(r"(?m)^PLATFORM_MANIFEST_SHA256=([0-9a-f]{64})$", source)[1],
+            hashlib.sha256(raw).hexdigest(),
+        )
+        for component in manifest["components"].values():
+            name = component["file"]
+            self.assertEqual(Path(name).name, name)
+            data = (bundle / name).read_bytes()
+            self.assertEqual(len(data), component["bytes"])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), component["sha256"])
+
     def elf(self, text):
         with patch("subprocess.check_output", return_value=text) as readelf:
             result = PACKAGE["elf_dependencies"]("synthetic-binary")
