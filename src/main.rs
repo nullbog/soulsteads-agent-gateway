@@ -1,3 +1,32 @@
+#[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
+#[path = "../vendor/soulsteads-platform/config_cli.rs"]
+mod config_cli;
+#[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
+#[path = "../vendor/soulsteads-platform/config_postgres.rs"]
+mod config_postgres;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/config_reviews.rs"]
+mod config_reviews;
+#[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
+#[path = "../vendor/soulsteads-platform/config_sqlite.rs"]
+mod config_sqlite;
+#[rustfmt::skip]
+#[allow(dead_code)] // The standalone API also exposes the driver record type.
+#[path = "../vendor/soulsteads-platform/config_store.rs"]
+mod config_store;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/database.rs"]
+mod database;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/product_settings.rs"]
+mod product_settings;
+#[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
+#[path = "../vendor/soulsteads-platform/strict_json.rs"]
+mod strict_json;
 mod adapters;
 mod admin_socket;
 mod agent_client;
@@ -31,6 +60,8 @@ mod provider_http;
 #[cfg(test)]
 mod provider_tests;
 mod request_rules;
+mod settings_storage;
+mod storage_cli;
 #[cfg(test)]
 mod tests;
 mod web_broker;
@@ -88,6 +119,7 @@ struct App {
     connection_selection: Arc<Mutex<connections::PendingSelection>>,
     oauth: Arc<oauth::Providers>,
     accounts: Option<Arc<operators::Store>>,
+    settings_storage: Option<Arc<settings_storage::Storage>>,
     autofill_gate: Arc<tokio::sync::RwLock<()>>,
     production: bool,
     request_rules: Arc<std::sync::RwLock<request_rules::Active>>,
@@ -206,6 +238,7 @@ impl App {
             browser_access_gate: Default::default(),
             workload_tls: Default::default(),
             accounts: None,
+            settings_storage: None,
             autofill_gate: Default::default(),
             production: false,
             connections,
@@ -237,6 +270,8 @@ impl App {
         self.decision_settings
             .load(&store, &self.routes, &self.agents, &self.agent_modes)?;
         self.accounts = Some(Arc::new(store));
+        self.settings_storage =
+            settings_storage::Storage::from_operator_database(path).map(Arc::new);
         self.request_rules = Arc::new(std::sync::RwLock::new(rules));
         Ok(self)
     }
@@ -1232,6 +1267,7 @@ fn routers(app: App) -> (Router, Router) {
             .merge(operators::routes())
             .merge(request_rules::routes())
             .merge(decision_settings::routes())
+            .merge(settings_storage::routes())
             .merge(oauth::routes())
             .merge(web_broker::routes())
             .merge(autofill::routes())
@@ -1289,10 +1325,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     match config_path.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("-h" | "--help") => {
             println!(
-                "{USAGE}\n       (default: ~/.soulsteads/gateway/gateway.json; system service: /etc/soulsteads/gateway/gateway.json)\n       soulsteads-agent-gateway --version\n       soulsteads-agent-gateway -h | --help"
+                "{USAGE}\n       (default: ~/.soulsteads/gateway/gateway.json; system service: /etc/soulsteads/gateway/gateway.json)\n       soulsteads-agent-gateway storage --help\n       soulsteads-agent-gateway --version\n       soulsteads-agent-gateway -h | --help"
             );
             return Ok(());
         }
+        Some("storage") => return storage_cli::run().await,
         Some("--version") => {
             println!("soulsteads-agent-gateway {}", env!("CARGO_PKG_VERSION"));
             return Ok(());

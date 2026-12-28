@@ -11,3 +11,8 @@
 !gateway.example.json
 !scripts/
 !scripts/restricted-network.sh
+!vendor/
+!vendor/soulsteads-platform/
+!vendor/soulsteads-platform/*.rs
+!vendor/soulsteads-platform/config-storage.js
+!vendor/soulsteads-platform/config-storage.css

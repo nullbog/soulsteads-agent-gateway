@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/console/dashboard.css">
   <script src="/console/dashboard.js" defer></script>
   <script src="/console/operations.js" defer></script>
+  <link rel="stylesheet" href="/console/config-storage.css">
+  <script src="/console/config-storage.js" defer></script>
   <script src="/console/decision.js" defer></script>
   <script src="/console/enrollment.js" defer></script>
   <script src="/console/connections.js" defer></script>
@@ -228,6 +230,7 @@
               <button id="decision-reload" type="button" class="secondary">Reload saved settings</button>
             </div>
             <p id="decision-status" role="status"></p>
+            <div id="decision-storage" hidden></div>
             <ul id="decision-probes" class="items decision-probes" aria-label="Synthetic test results" hidden></ul>
             <ul id="decision-impact" class="items" aria-label="Decision setting changes"></ul>
             <details id="decision-history" hidden>

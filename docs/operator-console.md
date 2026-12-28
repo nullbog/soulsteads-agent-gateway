@@ -22,6 +22,48 @@ Open `http://127.0.0.1:8081/console` from a trusted operator browser. The initia
 
 In a container, mount a dedicated writable state directory and set `GATEWAY_OPERATOR_DB` to a path inside that mount. The directory and existing database must be accessible only to the gateway's mapped UID/GID (`65534:65534` inside the standard image). Rootless Podman needs ownership in its user namespace, not necessarily host UID `65534`. Leave the rest of the runtime filesystem read-only. Back up the database from a stopped gateway or with SQLite's backup tooling. Run one instance per database. Do not remove the database variable to recover access: omitting it intentionally selects the legacy operator-key mode with no managed rules.
 
+## Optional decision timeout storage
+
+Once the owner configures a decision model, **Decision models → Settings
+storage** can save a local SQLite copy or connect to a shared PostgreSQL
+scope. Gateway shares the decision model timeout (100–5000 milliseconds).
+Each installation keeps its own classifier endpoint, model ID, router
+credential, review rules, routes, and agent grants. A restored timeout
+must pass Gateway's synthetic classifier checks before it becomes active.
+
+The local copy lives in the private directory containing
+`GATEWAY_OPERATOR_DB` (mode 0700). Operator accounts, audit data, and
+decision revisions continue to live in the operator database. A managed
+owner can use the same review from the host's loopback terminal. Provide
+`--owner NAME` for a hidden password prompt, or supply that owner's
+managed session as `GATEWAY_OPERATOR_TOKEN`.
+
+```sh
+soulsteads-agent-gateway storage --owner owner status
+soulsteads-agent-gateway storage --owner owner sqlite
+soulsteads-agent-gateway storage --owner owner postgres
+```
+
+Use a dedicated settings database with verified TLS and SCRAM channel
+binding. The dedicated database and public schema must revoke public
+access. Give `soulsteads_gateway_settings_owner` only connection access
+and ownership of `soulsteads_gateway_settings`. Enter the same scope on
+each installation. The review shows the actual host, database, role, and
+changes before you confirm.
+
+For noninteractive use, supply the owner password through
+`--owner-password-file` (mode 0600). A private PostgreSQL connection
+profile can be passed with `postgres --profile /private/settings.json
+--scope team`. Run with `--json` or `--preview` for a receipt and repeat
+with `--confirm REVIEW` to apply. The CLI uses `GATEWAY_ADMIN_BIND` or
+`http://127.0.0.1:8081` by default and accepts an explicit loopback
+`--url`.
+
+After local edits, use **Review sync** or `storage sync` to reconcile
+copies. If they disagree, review **Use stored copy** or **Publish local
+copy** to select the source. **Switch to SQLite** works while the shared
+PostgreSQL server is unreachable. The saved timeout stays active.
+
 ## Operator roles
 
 | Role | Allowed work |

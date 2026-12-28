@@ -14,8 +14,53 @@ let decisionNeedsReload = false;
 let decisionHistory = [];
 let decisionBackend = 'openai';
 const decisionConnections = new Map();
+const decisionStoragePath = '/v1/decision-settings-storage';
+let decisionStorage = null;
+
+function clearDecisionStorage() {
+  decisionStorage?.destroy();
+  decisionStorage = null;
+  $('decision-storage').hidden = true;
+}
+
+function mountDecisionStorage(context) {
+  if (!window.SoulsteadsConfigStorage) return;
+  if (decisionStorage) {
+    void decisionStorage.refresh();
+    return;
+  }
+  const container = $('decision-storage');
+  container.hidden = false;
+  const request = async (action, body) => {
+    try {
+      return await api(context, decisionStoragePath + (action ? '/' + action : ''), body === undefined ? {} : {
+        method: 'POST', body: JSON.stringify(body),
+      });
+    } catch (error) {
+      if (error.status) error.publicMessage = error.message;
+      throw error;
+    }
+  };
+  decisionStorage = window.SoulsteadsConfigStorage.mount(container, {
+    product: 'gateway',
+    status: () => request(''),
+    preview: (intent) => request('preview', intent),
+    apply: (ticket) => request('apply', {ticket}),
+    cancel: (ticket) => request('cancel', {ticket}),
+    labels: {'decision_model.timeout_ms': 'Decision model timeout (milliseconds)'},
+    onSaved: () => {
+      api(context, decisionPath).then(({settings}) => {
+        if (session !== context || settings.revision === decisionSettings?.revision) return;
+        decisionNeedsReload = true;
+        $('decision-status').textContent = 'The active timeout changed. Reload saved settings before editing the classifier.';
+        updateDecisionButtons();
+      }).catch(() => {});
+    },
+  });
+}
 
 function resetDecisionSettings() {
+  clearDecisionStorage();
   decisionSettings = decisionDraft = decisionRestore = null;
   decisionOperations = decisionHistory = [];
   decisionPreviewed = decisionTested = decisionBusy = decisionNeedsReload = false;
@@ -245,6 +290,8 @@ async function loadDecisionSettings(context) {
   if ([...$('decision-agent').options].some(option => option.value === selected)) $('decision-agent').value = selected;
   $('decision-revision').textContent = `Revision ${decisionSettings.revision}`;
   const active = decisionSettings.decision_model;
+  if (active) mountDecisionStorage(context);
+  else clearDecisionStorage();
   $('decision-active-model').textContent = active
     ? `${decisionBackendLabels[active.semantic_router ? 'router' : 'openai']} · ${active.model}`
     : 'Off';

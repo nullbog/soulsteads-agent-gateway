@@ -6,12 +6,22 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
+rustix = { version = "1", features = ["fs", "process"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pemfile = "2"
+tempfile = "3"
+tokio-postgres = "0.7.19"
+tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["ring"] }
+uuid = { version = "=1.23.0", features = ["v4", "serde"] }
+webpki-roots = "1"
 argon2 = "0.5"
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 axum = "0.8"
 base64 = "0.22"
-reqwest = { version = "0.12", default-features = false, features = ["cookies", "multipart", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["cookies", "json", "multipart", "rustls-tls", "stream"] }
 reqwest-unix = { package = "reqwest", version = "=0.13.5", default-features = false, features = ["json", "rustls", "stream"] }
 futures-util = "0.3"
 rmcp = { version = "=0.8.3", default-features = false, features = ["base64", "server", "macros", "transport-streamable-http-server"] }

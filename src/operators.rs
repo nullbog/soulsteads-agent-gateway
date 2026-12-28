@@ -462,6 +462,17 @@ impl Store {
         }
     }
 
+    pub(crate) fn owner_session(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(String, [u8; 32]), StatusCode> {
+        let session = self.authenticated(headers)?;
+        if session.role != Role::Owner {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok((session.username, session_key(headers)?))
+    }
+
     pub(crate) fn actor(&self, headers: &HeaderMap) -> Option<String> {
         self.authenticated(headers)
             .ok()
@@ -1247,6 +1258,9 @@ async fn logout(State(app): State<crate::App>, headers: HeaderMap) -> Response {
     };
     if let Ok(mut sessions) = store.inner.sessions.lock() {
         sessions.remove(&key);
+    }
+    if let Some(storage) = &app.settings_storage {
+        storage.revoke(&key);
     }
     reply(StatusCode::NO_CONTENT, ())
 }

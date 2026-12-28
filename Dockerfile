@@ -3,6 +3,7 @@ ARG CARGO_BUILD_JOBS=4
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY vendor/soulsteads-platform ./vendor/soulsteads-platform
 RUN cargo build --locked --release
 
 FROM docker.io/library/debian:trixie-slim

@@ -1,7 +1,7 @@
 # Pinned Platform source and generated components
 
-[Platform source commit](https://github.com/soulsteads/soulsteads-platform/tree/ea2e08ec4a86508fa34d7a32b639c0ee8504b59a)
-(`ea2e08ec4a86508fa34d7a32b639c0ee8504b59a`).
+[Platform source commit](https://github.com/soulsteads/soulsteads-platform/tree/46b6f52cf56e80fc1bd312604eeb3c8795de116d)
+(`46b6f52cf56e80fc1bd312604eeb3c8795de116d`).
 
 The fixed public gitlink is the reviewed source for the following generated
 components. Only the ordinary generated files are consumed by product
@@ -13,9 +13,15 @@ builds and source packages.
 - `python-cargo-deps`: pure dependency graph selection for notice collection;
   target-filtered locked metadata and license/notice provenance remain local.
   The explicit post-capture ELF text bound is not a limit on native tool capture.
-Platform is Apache-2.0; the product root LICENSE contains the same license
-terms and root NOTICE includes upstream attribution verbatim. The Cargo
-dependency graph is unchanged.
+- The database API, SQLite and PostgreSQL drivers, CLI, typed schema, and
+  browser assets supply reviewed settings storage. Gateway authorizes the
+  owner and validates, tests, and writes the reviewed change to its own
+  decision settings.
+- The shared strict JSON parser, one-use review container, and destination
+  projection keep transport input and browser review bounded.
+
+The product root LICENSE carries the Platform Apache-2.0 terms, and root
+NOTICE includes upstream attribution verbatim.
 
 For a **fresh trusted Git checkout only**, check the exact reviewed
 declaration and gitlink before initializing only the Platform submodule.
@@ -45,5 +51,5 @@ with the canonical exporter from that exact public revision, verify the
 new independently reviewed manifest, update the gitlink and pin together
 and retain the upstream attribution in the root NOTICE. Do not edit vendored components by
 hand. Product-specific native builds, release/provenance, runtime and
-integration checks remain mandatory. No dependency or registry release
-is added and no product runtime downloads Platform.
+integration checks remain mandatory. Gateway embeds the reviewed sources
+at build time.

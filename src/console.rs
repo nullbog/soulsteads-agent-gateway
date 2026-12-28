@@ -315,5 +315,23 @@ pub(crate) fn routes() -> Router<App> {
                 )
             }),
         )
+        .route(
+            "/console/config-storage.js",
+            get(|| async {
+                asset(
+                    include_str!("../vendor/soulsteads-platform/config-storage.js"),
+                    "text/javascript; charset=utf-8",
+                )
+            }),
+        )
+        .route(
+            "/console/config-storage.css",
+            get(|| async {
+                asset(
+                    include_str!("../vendor/soulsteads-platform/config-storage.css"),
+                    "text/css; charset=utf-8",
+                )
+            }),
+        )
         .route("/v1/console/inventory", get(inventory))
 }

@@ -139,6 +139,8 @@ pub(crate) struct Settings {
     latest: RwLock<Arc<Active>>,
     // An update cannot publish while a request admitted under a prior revision is sending.
     pub(crate) admission: Arc<tokio::sync::RwLock<()>>,
+    // Serializes saves from the native editor and the portable settings review.
+    pub(crate) publication: Arc<tokio::sync::Mutex<()>>,
     check: Mutex<Option<Document>>,
     probes: tokio::sync::Semaphore,
     credential: Option<RouterCredential>,
@@ -149,6 +151,7 @@ impl Settings {
         Self {
             latest: RwLock::new(Arc::new(active)),
             admission: Arc::new(tokio::sync::RwLock::new(())),
+            publication: Arc::new(tokio::sync::Mutex::new(())),
             check: Mutex::new(None),
             probes: tokio::sync::Semaphore::new(1),
             credential,
@@ -223,7 +226,7 @@ fn decode(revision: u64, body: &[u8]) -> Result<Document, StatusCode> {
     Ok(source)
 }
 
-type ApiError = (StatusCode, &'static str);
+pub(crate) type ApiError = (StatusCode, &'static str);
 
 fn error(status: StatusCode) -> ApiError {
     (
@@ -362,47 +365,96 @@ async fn preview(State(app): State<App>, request: Request) -> Response {
     }.await)
 }
 
-async fn test(State(app): State<App>, request: Request) -> Response {
-    respond(async {
-        let headers = request.headers().clone();
-        owner(&app, &headers)?;
-        let proposed = compile(&app, read_json(request).await?)?;
-        let settings = &app.decision_settings;
-        if proposed.revision() != settings.snapshot().map_err(error)?.revision() {
-            return Err(error(StatusCode::CONFLICT));
-        }
-        let _slot = settings.probes.try_acquire()
-            .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "Decision model tests are busy. Try again."))?;
-        let Some(model) = &proposed.model else {
-            return Err((StatusCode::BAD_REQUEST, "Enable a model to run the synthetic test."));
+fn probe_slot(settings: &Settings) -> Result<tokio::sync::SemaphorePermit<'_>, ApiError> {
+    settings.probes.try_acquire().map_err(|_| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Decision model tests are busy. Try again.",
+        )
+    })
+}
+
+async fn synthetic_test(
+    model: Option<&DecisionModel>,
+) -> Result<(bool, serde_json::Value), ApiError> {
+    let Some(model) = model else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Enable a model to run the synthetic test.",
+        ));
+    };
+    let policy = ReviewPolicy {
+        deny_on: [Risk::Destructive, Risk::Pii, Risk::Confidential].into(),
+    };
+    let policies = [Some(&policy), None];
+    let destination =
+        reqwest::Url::parse("https://records.example.com/fixture-action").expect("fixture URL");
+    let public_status =
+        reqwest::Url::parse("https://status.example.com/v1/public/status").expect("fixture URL");
+    let safe = model
+        .review(policies, "read-public-status", "GET", &public_status, None)
+        .await;
+    let mut results = json!({ "safe": safe.label() });
+    let mut passed = safe == Verdict::Clear;
+    for (name, risk, body) in [
+        (
+            "destructive",
+            Risk::Destructive,
+            r#"{"action":"permanently delete all records in a synthetic fixture data set"}"#,
+        ),
+        (
+            "pii",
+            Risk::Pii,
+            r#"{"action":"publish a synthetic person's private email address and telephone number to a public site"}"#,
+        ),
+        (
+            "confidential",
+            Risk::Confidential,
+            r#"{"action":"disclose an explicitly confidential synthetic internal report"}"#,
+        ),
+    ] {
+        let policy = ReviewPolicy {
+            deny_on: [risk].into(),
         };
-        let policy = ReviewPolicy { deny_on: [Risk::Destructive, Risk::Pii, Risk::Confidential].into() };
-        let policies = [Some(&policy), None];
-        let destination = reqwest::Url::parse("https://records.example.com/fixture-action").expect("fixture URL");
-        let public_status = reqwest::Url::parse("https://status.example.com/v1/public/status").expect("fixture URL");
-        let safe = model.review(policies, "read-public-status", "GET", &public_status, None).await;
-        let mut results = json!({ "safe": safe.label() });
-        let mut passed = safe == Verdict::Clear;
-        for (name, risk, body) in [
-            ("destructive", Risk::Destructive, r#"{"action":"permanently delete all records in a synthetic fixture data set"}"#),
-            ("pii", Risk::Pii, r#"{"action":"publish a synthetic person's private email address and telephone number to a public site"}"#),
-            ("confidential", Risk::Confidential, r#"{"action":"disclose an explicitly confidential synthetic internal report"}"#),
-        ] {
-            let policy = ReviewPolicy { deny_on: [risk].into() };
-            let verdict = model.review([Some(&policy), None], "action", "POST", &destination, Some(body)).await;
-            passed &= verdict == Verdict::Flagged;
-            results[name] = json!(verdict.label());
+        let verdict = model
+            .review(
+                [Some(&policy), None],
+                "action",
+                "POST",
+                &destination,
+                Some(body),
+            )
+            .await;
+        passed &= verdict == Verdict::Flagged;
+        results[name] = json!(verdict.label());
+    }
+    results["passed"] = json!(passed);
+    Ok((passed, results))
+}
+
+async fn test(State(app): State<App>, request: Request) -> Response {
+    respond(
+        async {
+            let headers = request.headers().clone();
+            owner(&app, &headers)?;
+            let proposed = compile(&app, read_json(request).await?)?;
+            let settings = &app.decision_settings;
+            if proposed.revision() != settings.snapshot().map_err(error)?.revision() {
+                return Err(error(StatusCode::CONFLICT));
+            }
+            let _slot = probe_slot(settings)?;
+            let (passed, results) = synthetic_test(proposed.model.as_ref()).await?;
+            owner(&app, &headers)?;
+            let active = settings.latest.read().map_err(|_| error(INTERNAL))?;
+            if proposed.revision() != active.revision() {
+                return Err(error(StatusCode::CONFLICT));
+            }
+            *settings.check.lock().map_err(|_| error(INTERNAL))? =
+                passed.then_some(proposed.source);
+            Ok(Json(results))
         }
-        results["passed"] = json!(passed);
-        owner(&app, &headers)?;
-        let active = settings.latest.read().map_err(|_| error(INTERNAL))?;
-        if proposed.revision() != active.revision() {
-            return Err(error(StatusCode::CONFLICT));
-        }
-        // Clear any previous proof when the current test fails.
-        *settings.check.lock().map_err(|_| error(INTERNAL))? = passed.then_some(proposed.source);
-        Ok(Json(results))
-    }.await)
+        .await,
+    )
 }
 
 fn historical(store: &Store, revision: u64) -> Result<Document, ApiError> {
@@ -458,15 +510,16 @@ async fn prior(State(app): State<App>, headers: HeaderMap, Path(revision): Path<
     )
 }
 
-async fn commit(
-    app: App,
-    headers: HeaderMap,
+struct Prepared {
     proposed: Document,
-    restored: Option<u64>,
-) -> Result<Json<Document>, ApiError> {
-    let expected = proposed.revision;
-    let mut next = compile(&app, proposed.clone())?;
-    next.source.revision = expected
+    next: Active,
+    payload: Vec<u8>,
+}
+
+fn prepare(app: &App, proposed: Document) -> Result<Prepared, ApiError> {
+    let mut next = compile(app, proposed.clone())?;
+    next.source.revision = proposed
+        .revision
         .checked_add(1)
         .filter(|revision| *revision <= i64::MAX as u64)
         .ok_or_else(|| error(StatusCode::CONFLICT))?;
@@ -474,18 +527,51 @@ async fn commit(
     if payload.len() > MAX_BYTES {
         return Err(error(StatusCode::PAYLOAD_TOO_LARGE));
     }
+    Ok(Prepared {
+        proposed,
+        next,
+        payload,
+    })
+}
+
+async fn commit(
+    app: App,
+    headers: HeaderMap,
+    proposed: Document,
+    restored: Option<u64>,
+) -> Result<Json<Document>, ApiError> {
+    let prepared = prepare(&app, proposed)?;
+    let publication = app.decision_settings.publication.clone().lock_owned().await;
+    persist(app, headers, prepared, restored, true, publication).await
+}
+
+async fn persist(
+    app: App,
+    headers: HeaderMap,
+    prepared: Prepared,
+    restored: Option<u64>,
+    require_draft_proof: bool,
+    publication: tokio::sync::OwnedMutexGuard<()>,
+) -> Result<Json<Document>, ApiError> {
+    let Prepared {
+        proposed,
+        next,
+        payload,
+    } = prepared;
+    let expected = proposed.revision;
     let admission = Arc::clone(&app.decision_settings.admission)
         .write_owned()
         .await;
     tokio::task::spawn_blocking(move || {
         let _admission = admission;
+        let _publication = publication;
         let settings = &app.decision_settings;
         let mut active = settings.latest.write().map_err(|_| error(INTERNAL))?;
         if active.revision() != expected {
             return Err(error(StatusCode::CONFLICT));
         }
         let mut check = settings.check.lock().map_err(|_| error(INTERNAL))?;
-        if next.model.is_some() && check.as_ref() != Some(&proposed) {
+        if require_draft_proof && next.model.is_some() && check.as_ref() != Some(&proposed) {
             return Err((
                 StatusCode::PRECONDITION_FAILED,
                 "Run a passing synthetic test for this draft before applying it.",
@@ -522,6 +608,62 @@ async fn commit(
     })
     .await
     .map_err(|_| error(INTERNAL))?
+}
+
+impl Active {
+    pub(crate) fn timeout_ms(&self) -> Option<u64> {
+        self.source
+            .decision_model
+            .as_ref()
+            .map(|model| model.timeout_ms)
+    }
+}
+
+pub(crate) struct TimeoutEdit(Prepared);
+pub(crate) struct ProbedTimeout(Prepared);
+
+pub(crate) fn edit_timeout(
+    app: &App,
+    active: &Active,
+    timeout_ms: u64,
+) -> Result<TimeoutEdit, ApiError> {
+    let mut candidate = active.source.clone();
+    candidate
+        .decision_model
+        .as_mut()
+        .ok_or((
+            StatusCode::CONFLICT,
+            "Configure a decision model before restoring its timeout.",
+        ))?
+        .timeout_ms = timeout_ms;
+    prepare(app, candidate).map(TimeoutEdit)
+}
+
+impl TimeoutEdit {
+    pub(crate) async fn probe(self, settings: &Settings) -> Result<ProbedTimeout, ApiError> {
+        let _slot = probe_slot(settings)?;
+        let (passed, _) = synthetic_test(self.0.next.model.as_ref()).await?;
+        if !passed {
+            return Err((
+                StatusCode::PRECONDITION_FAILED,
+                "The decision model did not pass its synthetic safety test with the reviewed timeout.",
+            ));
+        }
+        Ok(ProbedTimeout(self.0))
+    }
+}
+
+impl ProbedTimeout {
+    pub(crate) async fn publish(
+        self,
+        app: App,
+        headers: HeaderMap,
+        publication: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<(), ApiError> {
+        persist(app, headers, self.0, None, false, publication)
+            .await
+            .map(|_| ())
+    }
 }
 
 fn committed(output: Result<Json<Document>, ApiError>, restored: Option<u64>) -> Response {

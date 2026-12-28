@@ -33,7 +33,7 @@ pub(crate) struct ModelConfig {
     endpoint: String,
     model: String,
     #[serde(default = "default_timeout_ms")]
-    timeout_ms: u64,
+    pub(crate) timeout_ms: u64,
     #[serde(default)]
     disable_thinking: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

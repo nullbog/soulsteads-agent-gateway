@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI only: fresh trusted checkout before consuming generated components.
-PLATFORM_COMMIT=ea2e08ec4a86508fa34d7a32b639c0ee8504b59a
-PLATFORM_MANIFEST_SHA256=807adbd37f876ee57a1ec1199306b776c269bd217471f6723056efe5da9c74f1
+PLATFORM_COMMIT=46b6f52cf56e80fc1bd312604eeb3c8795de116d
+PLATFORM_MANIFEST_SHA256=d352b367e24ff28eac304cababeb8a72ae2f532a39d1ccd76488bf375de4d55e
 set -euo pipefail
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
@@ -24,6 +24,10 @@ git -c submodule.recurse=false -c credential.helper= submodule update --init --c
 python3 -B platform/tooling/component_bundle.py verify-consumer \
   --consumer . --bundle vendor/soulsteads-platform \
   --commit "$PLATFORM_COMMIT" --component python-release --component python-elf-projection --component python-cargo-deps \
+  --component rust-database --component rust-strict-json --component rust-product-settings \
+  --component rust-config-store --component rust-config-sqlite --component rust-config-postgres \
+  --component rust-config-cli --component rust-config-reviews \
+  --component ui-config-storage --component ui-config-storage-css \
   --manifest-sha256 "$PLATFORM_MANIFEST_SHA256"
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
 
