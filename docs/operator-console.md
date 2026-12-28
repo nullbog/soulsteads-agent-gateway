@@ -74,7 +74,19 @@ PostgreSQL server is unreachable. The saved timeout stays active.
 
 At least one owner must stay enabled. Keep a second separately controlled owner to avoid an unrecoverable lockout.
 
-The UI holds the gateway session token in browser memory. The SSO ingress maintains its own session cookie. A reload or restart requires a new sign-in. Disabling an account, changing its role, or resetting its password invalidates existing sessions for that account. Log out or lock the console when leaving it unattended. Passwords are stored as salted Argon2id verifiers. The persistent database does not store cleartext passwords, upstream credentials, session tokens, or workload keys.
+The regular browser console holds the Gateway session token in tab memory. A
+reload requires a new sign-in. The SSO ingress maintains its own session cookie.
+
+When you sign in with a local account in the Linux Gateway app, its private
+profile stores a short-lived HttpOnly session cookie for the admin port.
+Reopening the same port restores the session until its original 12-hour
+expiry. Restarting the Gateway service ends that session. Signing out
+revokes it and clears the cookie.
+
+Disabling an account, changing its role, or resetting its password invalidates
+existing sessions for that account. Log out or lock the console when leaving
+it unattended. The database keeps salted Argon2id password verifiers. Session
+tokens and workload keys stay in service memory.
 
 ### Change your local password
 

@@ -84,6 +84,137 @@ async fn login(admin: &Router, username: &str, password: &str) -> String {
     body(res).await["token"].as_str().unwrap().into()
 }
 
+#[tokio::test]
+async fn desktop_operator_session_cannot_follow_a_replacement_cookie() {
+    let database = FixtureDb::new();
+    let mut app = App::new(
+        serde_json::from_value(json!({
+            "routes":{"status":{"method":"GET","url":"https://status.example.com/"}},
+            "agents":{"fixture":["status"]},
+        }))
+        .unwrap(),
+        ADMIN.as_bytes(),
+        |_| None,
+    )
+    .unwrap()
+    .enable_accounts(&database.file())
+    .unwrap();
+    app.desktop_listener = desktop_browser::Listener(Some(8211));
+    let (admin, _) = routers(app);
+    let setup = json_request(
+        &admin,
+        "POST",
+        "/v1/auth/setup",
+        Some(ADMIN),
+        Some(json!({"username":OWNER,"password":PASSWORD})),
+    )
+    .await;
+    assert_eq!(setup.status(), StatusCode::CREATED);
+    assert!(!setup.headers().contains_key("set-cookie"));
+
+    let desktop = |method, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:8211")
+            .header("origin", "http://127.0.0.1:8211")
+            .header(
+                "user-agent",
+                "AppleWebKit/605 Safari/605 SoulsteadsDesktop/gateway",
+            )
+            .header("x-soulsteads-desktop", "1")
+    };
+    let login = || async {
+        let response = admin
+            .clone()
+            .oneshot(
+                desktop("POST", "/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"username":OWNER,"password":PASSWORD}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response.headers()["set-cookie"].to_str().unwrap();
+        assert!(cookie.contains("; Path=/v1; Max-Age=43200; HttpOnly; SameSite=Strict"));
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        let reply = body(response).await;
+        assert!(reply.get("token").is_none());
+        (
+            cookie,
+            reply["desktop_session"].as_str().unwrap().to_owned(),
+        )
+    };
+    let (_, first) = login().await;
+    let (cookie, second) = login().await;
+    let request = |method, path: &str, binding: Option<&str>| {
+        let mut request = desktop(method, path).header("cookie", &cookie);
+        if let Some(binding) = binding {
+            request = request.header("authorization", format!("DesktopSession {binding}"));
+        }
+        admin.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    let response = request("GET", "/v1/auth/session", None).await.unwrap();
+    assert!(!response.headers().contains_key("set-cookie"));
+    assert_eq!(
+        body(response).await,
+        json!({"username":OWNER,"role":"owner","desktop_session":second})
+    );
+    assert_eq!(
+        request("GET", "/v1/console/inventory", Some(&second))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        request("GET", "/v1/connections", Some(&second))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        request("GET", "/v1/console/inventory", None)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let raw = cookie.split_once('=').unwrap().1;
+    assert_eq!(
+        json_request(&admin, "GET", "/v1/console/inventory", Some(raw), None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let stale = request("DELETE", "/v1/auth/session", Some(&first))
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::UNAUTHORIZED);
+    assert!(!stale.headers().contains_key("set-cookie"));
+    let signed_out = request("DELETE", "/v1/auth/session", Some(&second))
+        .await
+        .unwrap();
+    assert_eq!(signed_out.status(), StatusCode::NO_CONTENT);
+    assert!(
+        signed_out.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(
+        request("GET", "/v1/auth/session", None)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 async fn password_change_fixture(db: &FixtureDb) -> (Router, Router, String) {
     let (admin, agent) = managed(db, "127.0.0.1:1".parse().unwrap());
     let setup = json_request(

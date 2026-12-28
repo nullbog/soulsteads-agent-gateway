@@ -15,7 +15,7 @@ use axum::{
     extract::{DefaultBodyLimit, OriginalUri, Path as PathParam, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, patch, post},
+    routing::{get, patch, post},
 };
 use getrandom::fill as random_fill;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -126,6 +126,7 @@ struct Session {
     role: Role,
     expires: Instant,
     sso_revision: Option<[u8; 32]>,
+    desktop: bool,
 }
 
 struct PasswordChangeBucket {
@@ -424,7 +425,12 @@ impl Store {
     }
 
     fn authenticated(&self, headers: &HeaderMap) -> Result<Session, StatusCode> {
-        self.authenticated_session(&session_key(headers)?)
+        let (key, desktop) = session_credential(headers)?;
+        let session = self.authenticated_session(&key)?;
+        if session.desktop != desktop {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(session)
     }
 
     fn authenticated_session(&self, key: &[u8; 32]) -> Result<Session, StatusCode> {
@@ -838,7 +844,7 @@ pub(crate) fn routes() -> Router<crate::App> {
         .route("/v1/auth/setup", post(setup))
         .route("/v1/auth/local-setup", post(setup_local))
         .route("/v1/auth/sso", post(sso_login))
-        .route("/v1/auth/session", delete(logout))
+        .route("/v1/auth/session", get(resume_desktop).delete(logout))
         .route("/v1/users", get(list_users).post(create_user))
         .route("/v1/users/{username}", patch(update_user))
         .layer(DefaultBodyLimit::max(4096))
@@ -872,6 +878,29 @@ fn login_response(status: StatusCode, session: LoginReply) -> Response {
     response
 }
 
+fn local_login_response(
+    status: StatusCode,
+    session: LoginReply,
+    desktop: Option<crate::desktop_session::DesktopRequest<'_>>,
+) -> Response {
+    let Some(desktop) = desktop else {
+        return login_response(status, session);
+    };
+    let Some((binding, cookie)) = desktop.issue(&session.token, SESSION_TTL) else {
+        return reply(StatusCode::SERVICE_UNAVAILABLE, ());
+    };
+    let actor = crate::audit::Actor(format!("operator/{}", session.username));
+    let mut response = reply(
+        status,
+        Json(serde_json::json!({
+            "username": session.username, "role": session.role, "desktop_session": binding,
+        })),
+    );
+    response.extensions_mut().insert(actor);
+    crate::desktop_browser::cookie(&mut response, cookie);
+    response
+}
+
 fn valid_username(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_USERNAME_BYTES
@@ -902,10 +931,19 @@ fn decode_token(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 fn session_key(headers: &HeaderMap) -> Result<[u8; 32], StatusCode> {
-    let raw = crate::bearer(headers)
+    session_credential(headers).map(|(key, _)| key)
+}
+
+fn session_credential(headers: &HeaderMap) -> Result<([u8; 32], bool), StatusCode> {
+    let desktop = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix(crate::desktop_browser::INTERNAL_SCHEME));
+    let raw = desktop
+        .or_else(|| crate::bearer(headers))
         .and_then(decode_token)
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    Ok(Sha256::digest(raw).into())
+    Ok((Sha256::digest(raw).into(), desktop.is_some()))
 }
 fn hash_password(password: String) -> Result<String, StatusCode> {
     let mut salt_bytes = [0u8; 16];
@@ -932,8 +970,13 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
-fn session(store: &Store, username: String, role: Role) -> Result<LoginReply, StatusCode> {
-    session_with_ttl(store, username, role, SESSION_TTL, None)
+fn session(
+    store: &Store,
+    username: String,
+    role: Role,
+    desktop: bool,
+) -> Result<LoginReply, StatusCode> {
+    issue_session(store, username, role, SESSION_TTL, None, desktop)
 }
 
 fn session_with_ttl(
@@ -942,6 +985,17 @@ fn session_with_ttl(
     role: Role,
     ttl: Duration,
     sso_revision: Option<[u8; 32]>,
+) -> Result<LoginReply, StatusCode> {
+    issue_session(store, username, role, ttl, sso_revision, false)
+}
+
+fn issue_session(
+    store: &Store,
+    username: String,
+    role: Role,
+    ttl: Duration,
+    sso_revision: Option<[u8; 32]>,
+    desktop: bool,
 ) -> Result<LoginReply, StatusCode> {
     if store.is_suspended(&username)? {
         return Err(StatusCode::FORBIDDEN);
@@ -965,6 +1019,7 @@ fn session_with_ttl(
             role,
             expires: Instant::now() + ttl,
             sso_revision,
+            desktop,
         },
     );
     Ok(LoginReply {
@@ -1067,7 +1122,8 @@ async fn setup(
     if !bool::from(supplied_fingerprint.ct_eq(&app.admin)) {
         return reply(StatusCode::UNAUTHORIZED, ());
     }
-    complete_setup(&app, store, input, false).await
+    let desktop = crate::desktop_browser::scope(app.desktop_listener, "POST", &headers);
+    complete_setup(&app, store, input, false, desktop).await
 }
 
 async fn setup_local(
@@ -1088,7 +1144,8 @@ async fn setup_local(
     if !store.local_setup_available() {
         return reply(StatusCode::CONFLICT, ());
     }
-    complete_setup(&app, store, input, true).await
+    let desktop = crate::desktop_browser::scope(app.desktop_listener, "POST", &headers);
+    complete_setup(&app, store, input, true, desktop).await
 }
 
 async fn complete_setup(
@@ -1096,6 +1153,7 @@ async fn complete_setup(
     store: Arc<Store>,
     input: Credentials,
     local: bool,
+    desktop: Option<crate::desktop_session::DesktopRequest<'_>>,
 ) -> Response {
     if !valid_username(&input.username) || !valid_password(&input.password) {
         return reply(StatusCode::BAD_REQUEST, ());
@@ -1107,6 +1165,7 @@ async fn complete_setup(
     let Ok(hash) = hash else {
         return reply(StatusCode::INTERNAL_SERVER_ERROR, ());
     };
+    let persistent = desktop.is_some();
     let inserted = blocking(move || {
         let mut db = store.connection()?;
         let local_sso = if local {
@@ -1139,7 +1198,7 @@ async fn complete_setup(
         tx.commit().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         drop(local_sso);
         // Publish the setup session under the same lock as login and rotation.
-        session(&store, username, Role::Owner)
+        session(&store, username, Role::Owner, persistent)
     })
     .await;
     match inserted {
@@ -1147,7 +1206,7 @@ async fn complete_setup(
             if let Some(setup) = &app.local_setup {
                 setup.finish();
             }
-            login_response(StatusCode::CREATED, s)
+            local_login_response(StatusCode::CREATED, s, desktop)
         }
         Ok(Err(e)) | Err(e) => reply(e, ()),
     }
@@ -1155,6 +1214,7 @@ async fn complete_setup(
 
 async fn login(
     State(app): State<crate::App>,
+    headers: HeaderMap,
     input: Result<Json<Credentials>, JsonRejection>,
 ) -> Response {
     let Json(input) = match input {
@@ -1188,15 +1248,17 @@ async fn login(
         Ok(Err(e)) => return reply(e, ()),
         Err(_) => return reply(StatusCode::INTERNAL_SERVER_ERROR, ()),
     };
+    let desktop = crate::desktop_browser::scope(app.desktop_listener, "POST", &headers);
+    let persistent = desktop.is_some();
     match blocking(move || {
         if !verify_password(input.password, snapshot.0.clone()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        session_for_snapshot(&store, username, &snapshot)
+        session_for_snapshot(&store, username, &snapshot, persistent)
     })
     .await
     {
-        Ok(Ok(s)) => login_response(StatusCode::OK, s),
+        Ok(Ok(s)) => local_login_response(StatusCode::OK, s, desktop),
         Ok(Err(e)) | Err(e) => reply(e, ()),
     }
 }
@@ -1217,6 +1279,7 @@ fn session_for_snapshot(
     store: &Store,
     username: String,
     verified: &AccountSnapshot,
+    desktop: bool,
 ) -> Result<LoginReply, StatusCode> {
     let db = store
         .inner
@@ -1229,7 +1292,7 @@ fn session_for_snapshot(
         return Err(StatusCode::UNAUTHORIZED);
     }
     let role = Role::parse(&verified.1).ok_or(StatusCode::UNAUTHORIZED)?;
-    session(store, username, role)
+    session(store, username, role, desktop)
 }
 
 async fn change_password(
@@ -1240,7 +1303,7 @@ async fn change_password(
     let result = async {
         let store = db(&app)?;
         let key = session_key(&headers)?;
-        let caller = store.authenticated_session(&key)?;
+        let caller = store.authenticated(&headers)?;
         if caller.sso_revision.is_some() || !valid_username(&caller.username) {
             return Err(StatusCode::FORBIDDEN);
         }
@@ -1318,20 +1381,55 @@ fn commit_password_change(
     Ok(())
 }
 
+async fn resume_desktop(State(app): State<crate::App>, headers: HeaderMap) -> Response {
+    let result = (|| {
+        let store = db(&app)?;
+        let scope = crate::desktop_browser::scope(app.desktop_listener, "GET", &headers)
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let (token, binding) = scope.resume().ok_or(StatusCode::UNAUTHORIZED)?;
+        let raw = decode_token(token).ok_or(StatusCode::UNAUTHORIZED)?;
+        let session = store.authenticated_session(&Sha256::digest(raw).into())?;
+        if !session.desktop {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(
+            serde_json::json!({"username":session.username,"role":session.role,"desktop_session":binding}),
+        )
+    })();
+    match result {
+        Ok(identity) => reply(StatusCode::OK, Json(identity)),
+        Err(status) => reply(status, ()),
+    }
+}
+
 async fn logout(State(app): State<crate::App>, headers: HeaderMap) -> Response {
     let Ok(store) = db(&app) else {
         return reply(StatusCode::NOT_FOUND, ());
     };
-    let Ok(key) = session_key(&headers) else {
+    let Ok((key, desktop)) = session_credential(&headers) else {
         return reply(StatusCode::UNAUTHORIZED, ());
     };
-    if let Ok(mut sessions) = store.inner.sessions.lock() {
-        sessions.remove(&key);
+    let Ok(mut sessions) = store.inner.sessions.lock() else {
+        return reply(StatusCode::SERVICE_UNAVAILABLE, ());
+    };
+    if sessions
+        .get(&key)
+        .is_some_and(|session| session.desktop != desktop)
+    {
+        return reply(StatusCode::UNAUTHORIZED, ());
     }
+    sessions.remove(&key);
+    drop(sessions);
     if let Some(storage) = &app.settings_storage {
         storage.revoke(&key);
     }
-    reply(StatusCode::NO_CONTENT, ())
+    let mut response = reply(StatusCode::NO_CONTENT, ());
+    if desktop
+        && let Some(scope) = crate::desktop_browser::scope(app.desktop_listener, "DELETE", &headers)
+    {
+        crate::desktop_browser::cookie(&mut response, scope.clear());
+    }
+    response
 }
 
 async fn list_users(State(app): State<crate::App>, headers: HeaderMap) -> Response {
@@ -1695,7 +1793,7 @@ mod tests {
             verified
         };
         assert!(matches!(
-            session_for_snapshot(&store, "owner".into(), &verified),
+            session_for_snapshot(&store, "owner".into(), &verified, false),
             Err(StatusCode::UNAUTHORIZED)
         ));
         assert!(store.inner.sessions.lock().unwrap().is_empty());
@@ -1769,6 +1867,7 @@ mod tests {
                 role: Role::Operator,
                 expires: Instant::now() + SESSION_TTL,
                 sso_revision: None,
+                desktop: false,
             };
             store
                 .inner
@@ -1839,6 +1938,7 @@ mod tests {
                 role: Role::Owner,
                 expires: Instant::now() + SESSION_TTL,
                 sso_revision: None,
+                desktop: false,
             },
         );
         *store.inner.sessions.lock().unwrap() = sessions;

@@ -13,6 +13,10 @@ if (registrationMeta) {
   history.replaceState(null, '', '/console');
 }
 let registrationPending = false;
+const desktop = location.protocol === 'http:' && location.hostname === '127.0.0.1'
+  && navigator.userAgent.endsWith(' SoulsteadsDesktop/gateway');
+const desktopHeaders = desktop ? {'X-Soulsteads-Desktop':'1'} : {};
+const isDesktopSession = key => desktop && key?.startsWith('desktop.');
 
 function notice(message, error = false) {
   $('notice').textContent = message;
@@ -22,11 +26,18 @@ function notice(message, error = false) {
 async function api(context, path, options = {}, {signal = context?.controller?.signal, expectStatus} = {}) {
   const headers = {Accept: 'application/json'};
   Object.assign(headers, options.headers);
-  if (context?.key) headers.Authorization = `Bearer ${context.key}`;
+  const nativeSession = isDesktopSession(context?.key);
+  if (nativeSession) Object.assign(headers, desktopHeaders, {Authorization:`DesktopSession ${context.key}`});
+  else if (context?.key) headers.Authorization = `Bearer ${context.key}`;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, {
     ...options, headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal
   });
+  if (response.status === 401 && nativeSession && context === session &&
+      (path === '/v1/console/inventory' || response.headers.get('x-soulsteads-desktop-session') === 'ended')) {
+    lock(false);
+    notice('Desktop session ended. Sign in again.', true);
+  }
   if (response.ok && expectStatus !== undefined && response.status !== expectStatus) {
     throw new Error('Unexpected gateway response.');
   }
@@ -788,10 +799,12 @@ function renderAuth() {
     password.value = bootstrap.value = '';
     try {
       const operation = localSetup ? 'local-setup' : setup ? 'setup' : 'login';
-      const result = await api(setup ? {key: secret} : null, `/v1/auth/${operation}`, sendJson('POST', body));
+      const result = await api(setup ? {key: secret} : null, `/v1/auth/${operation}`,
+        {...sendJson('POST', body), headers:desktopHeaders});
       registrationGrant = '';
       authMode = 'login';
-      const ctx = {key: result.token, role: result.role, username: result.username, localAccount: true, controller: new AbortController()};
+      const ctx = {key: (desktop && result.desktop_session) || result.token, role: result.role,
+        username: result.username, localAccount: true, controller: new AbortController()};
       await connectConsole(ctx);
       if (session !== ctx) return;
       $('auth-panel').replaceChildren();
@@ -1393,4 +1406,23 @@ $('audit-export').addEventListener('click', async () => {
   finally { control.disabled = false; }
 });
 
-window.addEventListener('DOMContentLoaded', showAuth, {once: true});
+async function initializeAuth() {
+  if (desktop && !registrationGrant) {
+    try {
+      const result = await api(null, '/v1/auth/session', {headers:desktopHeaders, signal:AbortSignal.timeout(5000)});
+      if (isDesktopSession(result?.desktop_session)) {
+        authMode = 'login';
+        const ctx = {key:result.desktop_session, role:result.role, username:result.username,
+          localAccount:true, controller:new AbortController()};
+        await connectConsole(ctx);
+        if (session === ctx) {
+          const status = await api(null, '/v1/auth/status').catch(() => null);
+          if (status && session === ctx) ssoEnabled = status.sso;
+          return;
+        }
+      }
+    } catch (_) { /* The service may have restarted or the saved session expired. */ }
+  }
+  await showAuth();
+}
+window.addEventListener('DOMContentLoaded', initializeAuth, {once: true});

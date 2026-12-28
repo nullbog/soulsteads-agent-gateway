@@ -235,11 +235,9 @@ fn owner<'a>(
     app: &'a App,
     headers: &HeaderMap,
 ) -> Result<(&'a Store, String, Fingerprint), StatusCode> {
-    app.authorize_provider_owner(headers)?;
     let store = app.accounts.as_deref().ok_or(StatusCode::NOT_FOUND)?;
-    let owner = store.actor(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let session = crate::bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    Ok((store, owner, crate::fingerprint(session.as_bytes())))
+    let (owner, session) = store.owner_session(headers)?;
+    Ok((store, owner, session))
 }
 
 fn enabled(app: &App, provider: Provider) -> Result<(&ClientConfig, &openbao::Client), StatusCode> {

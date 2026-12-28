@@ -139,6 +139,7 @@ pub(crate) async fn observe(State(app): State<App>, mut req: Request, next: Next
         return next.run(req).await;
     };
     if !path.starts_with("/v1/")
+        || path == "/v1/auth/session" && req.method() == axum::http::Method::GET
         || matches!(
             path,
             "/v1/audit" | "/v1/auth/status" | "/v1/console/inventory"

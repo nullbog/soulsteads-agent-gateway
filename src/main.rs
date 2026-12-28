@@ -48,6 +48,10 @@ mod credentials;
 mod data_policy;
 mod decision;
 mod decision_settings;
+mod desktop_browser;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/desktop_session.rs"]
+mod desktop_session;
 mod form_login;
 mod governance;
 mod limits;
@@ -125,6 +129,7 @@ struct App {
     oauth: Arc<oauth::Providers>,
     accounts: Option<Arc<operators::Store>>,
     local_setup: Option<Arc<local_setup::LocalSetup>>,
+    desktop_listener: desktop_browser::Listener,
     settings_storage: Option<Arc<settings_storage::Storage>>,
     autofill_gate: Arc<tokio::sync::RwLock<()>>,
     production: bool,
@@ -245,6 +250,7 @@ impl App {
             workload_tls: Default::default(),
             accounts: None,
             local_setup: None,
+            desktop_listener: desktop_browser::Listener(None),
             settings_storage: None,
             autofill_gate: Default::default(),
             production: false,
@@ -1285,6 +1291,10 @@ fn routers(app: App) -> (Router, Router) {
                 app.clone(),
                 audit::observe,
             ))
+            .layer(axum::middleware::from_fn_with_state(
+                app.desktop_listener,
+                desktop_browser::authenticate,
+            ))
             .with_state(app.clone()),
         Router::new()
             .route("/v1/proxy/{route}", any(proxy))
@@ -1506,6 +1516,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let admin_listener = TcpListener::bind(admin_addr).await?;
     let agent_listener = TcpListener::bind(agent_addr).await?;
     let local_admin = admin_listener.local_addr()?;
+    if local_admin.ip() == std::net::Ipv4Addr::LOCALHOST {
+        app.desktop_listener = desktop_browser::Listener(Some(local_admin.port()));
+    }
     let local_registration_eligible = !production
         && !rustix::process::geteuid().is_root()
         && tls.is_none()
