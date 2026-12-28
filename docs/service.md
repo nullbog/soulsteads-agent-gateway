@@ -84,10 +84,13 @@ sudo scripts/install-service.sh --system install /absolute/path/to/soulsteads-ag
 The two modes use separate configuration, credentials, state and ports. The system unit uses an isolated service identity with systemd-managed state and runtime permissions. Both modes bind to loopback. The systemd unit loads the bootstrap secret from a credential file. The installer prints the path and leaves the key out of its output.
 
 With the Linux Gateway desktop app installed, open the running console with
-`soulsteads-agent-gateway app`. Pass `--port 9081` for the system service.
-While owner setup is pending for a local user installation, the app opens
-its private launcher. To select another launcher, add `--open-setup` with
-the absolute path printed by the installer.
+`soulsteads-agent-gateway app`. The CLI looks for the desktop executable
+beside itself and in `~/.soulsteads/bin`. It resolves the port from
+`--port PORT`, then `~/.soulsteads/gateway/desktop.port`, then pending setup
+or the local admin listener configured with `GATEWAY_ADMIN_BIND`. Pass
+`--port 9081` for the system service. The app opens a pending private launcher
+when it matches the selected port. To select a launcher explicitly, add
+`--open-setup` with the absolute path printed by the installer.
 
 Use a private terminal to retrieve the bootstrap key when the console asks for the one-time enrollment code to create the first owner.
 

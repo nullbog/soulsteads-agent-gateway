@@ -76,11 +76,14 @@ function verifyAppDispatch(origin) {
   if (process.platform !== 'linux') return;
   const port = new URL(origin).port;
   const different = String(Number(port) === 65535 ? 65534 : Number(port) + 1);
-  const bin = join(directory, '.local/bin');
+  const bin = join(directory, '.soulsteads/bin');
   const config = join(directory, 'config');
-  const preference = join(config, 'soulsteads/desktop/gateway.port');
+  const productConfig = join(directory, '.soulsteads/gateway');
+  const preference = join(productConfig, 'desktop.port');
   mkdirSync(bin, {recursive:true,mode:0o700});
+  mkdirSync(productConfig, {mode:0o700});
   mkdirSync(join(config,'soulsteads/desktop'), {recursive:true,mode:0o700});
+  writeFileSync(join(config,'soulsteads/desktop/gateway.port'),'invalid legacy preference\n',{mode:0o600});
   writeFileSync(join(bin,'soulsteads-gateway-desktop'),
     '#!/bin/sh\nprintf "%s\\n" "$@"\n', {mode:0o700});
 
