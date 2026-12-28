@@ -141,7 +141,7 @@
               <div class="actions"><input id="ttl" type="number" required min="1" max="3600" value="300"><button id="issue-button" data-icon="plus" type="submit">Issue key</button></div>
             </form>
             <div id="issued" class="detail" hidden><label for="new-key">New workload key</label><textarea id="new-key" readonly rows="2" spellcheck="false"></textarea><button id="dismiss" type="button" class="secondary">Hide key</button></div>
-            <h3>Keys at last refresh</h3><p id="key-snapshot"></p><ul class="items" id="key-list"></ul>
+            <h3 id="key-list-title" tabindex="-1">Keys at last refresh</h3><p id="key-snapshot"></p><ul class="items" id="key-list"></ul>
             <details id="enrollment-controls" hidden>
               <summary>Workload enrollment</summary>
               <p>Review requests from workloads with a trusted client certificate. Approve only after checking the leaf certificate fingerprint through an independent channel.</p>

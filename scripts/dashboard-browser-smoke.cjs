@@ -41,6 +41,16 @@ async function audit(page) {
   const result=await page.evaluate(async()=>window.axe.run(document));
   assert.deepEqual(result.violations.map(item=>[item.id,item.nodes.map(n=>n.target)]),[]);
 }
+async function holdInventory(page) {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/v1/console/inventory', async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({response});
+  }, {times:1});
+  return release;
+}
 async function main() {
   const [exe,out]=process.argv.slice(2);
   if (!exe||!out) throw Error('Usage: dashboard-browser-smoke.cjs BINARY OUTPUT_DIRECTORY');
@@ -131,6 +141,23 @@ async function main() {
       assert.equal(response.status,201);
       return (await response.json()).id;
     };
+    const keyRow = id => page.locator('#key-list li').filter({hasText:id});
+    const revokeKey = async (id, beforeRefresh = () => {}) => {
+      const releaseInventory = await holdInventory(page);
+      const row = keyRow(id);
+      try {
+        page.once('dialog',dialog=>dialog.accept());
+        const [revoked]=await Promise.all([
+          page.waitForResponse(res=>res.url()===base+'/v1/keys/'+id&&res.request().method()==='DELETE'),
+          row.getByRole('button',{name:'Revoke',exact:true}).press('Enter')
+        ]);
+        assert.equal(revoked.status(),204);
+        await beforeRefresh();
+      } finally {
+        releaseInventory();
+      }
+      await row.waitFor({state:'detached'});
+    };
     const blockedId=await seedKey('release-agent','check-release');
     const mixed=await inventory();
     assert.equal(mixed.routes.find(route=>route.name==='check-release').domain_allowed,false);
@@ -148,13 +175,7 @@ async function main() {
       await page.locator('#scopes input[value="read-incidents"]').check();
 
       // Let the issue response show the key before the resulting inventory redraw.
-      let releaseInventory;
-      const inventoryHeld = new Promise(resolve => { releaseInventory = resolve; });
-      await page.route('**/v1/console/inventory', async route => {
-        const response = await route.fetch();
-        await inventoryHeld;
-        await route.fulfill({response});
-      }, {times:1});
+      const releaseInventory = await holdInventory(page);
       const issueKey = page.getByRole('button',{name:'Issue key',exact:true});
       let mixedId;
       try {
@@ -177,11 +198,12 @@ async function main() {
       await page.locator('#agent:focus').waitFor({timeout:3000});
       console.log(`Keyboard key dismissal retains focus when delayed capacity arrives at ${width}px.`);
       assert.deepEqual((await inventory()).keys.find(key=>key.id===mixedId)?.routes,['read-incidents']);
+      assert.equal(await workloadSetup.count(),0,'a usable key at capacity still satisfies setup');
+      await revokeKey(mixedId);
+      await keyRow(blockedId).locator('button:focus').waitFor({timeout:3000});
+      console.log(`Keyboard revocation moves focus to a remaining key at ${width}px.`);
       await page.goBack();
       await dashboard.getByRole('heading',{name:'Policy dashboard',exact:true}).waitFor();
-      assert.equal(await workloadSetup.count(),0,'a usable key at capacity still satisfies setup');
-      assert.equal((await request('/v1/keys/'+mixedId,'DELETE')).status,204);
-      await refresh.click();
       await workloadSetup.waitFor({state:'visible'});
     }
 
@@ -211,22 +233,23 @@ async function main() {
     await page.setViewportSize({width:320,height:800});
     assert(await issueKey.isDisabled());
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    page.once('dialog',dialog=>dialog.accept());
-    const [revoked]=await Promise.all([
-      page.waitForResponse(res=>res.url()===base+'/v1/keys/'+blockedId&&res.request().method()==='DELETE'),
-      page.locator('#key-list li').filter({hasText:`release-agent · ${blockedId}`}).getByRole('button',{name:'Revoke',exact:true}).click()
-    ]);
-    assert.equal(revoked.status(),204);
+    await revokeKey(blockedId, () => keyRow(supportId).getByRole('button',{name:'Revoke',exact:true}).focus());
+    await keyRow(supportId).locator('button:focus').waitFor({timeout:3000});
     await page.locator('#key-capacity').waitFor({state:'hidden'});
     assert(await issueKey.isEnabled(), 'revocation frees capacity and enables issuance after refresh');
     const reopened=await inventory();
     assert(!reopened.keys.some(key=>key.id===blockedId));
     assert.equal(reopened.agents.find(agent=>agent.name==='release-agent').has_key_capacity,true);
+
+    await revokeKey(statusId, () => page.getByLabel('Lifetime in seconds').focus());
+    await page.locator('#ttl:focus').waitFor({timeout:3000});
+    await revokeKey(supportId);
+    await page.locator('#key-list-title:focus').waitFor({timeout:3000});
+    console.log('Revocation preserves focus on a different Revoke action or form input, and focuses the list heading when empty.');
     await page.setViewportSize({width:1440,height:1024});
     await page.getByRole('link',{name:'Dashboard',exact:true}).click();
     await workloadSetup.waitFor({state:'visible'});
     console.log('No eligible workload: three POSTs returned 429; manual revocation returned 204 and restored the shortcut.');
-    for (const id of [statusId,supportId]) assert.equal((await request('/v1/keys/'+id,'DELETE')).status,204);
     assert.equal((await request('/v1/identities/operator/key-issuer','PUT',{suspended:false})).status,204);
     assert.equal((await inventory()).keys.length,0);
 

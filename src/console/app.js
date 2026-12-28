@@ -186,13 +186,25 @@ function render(inventory) {
   list('approval-list', data.approvals, 'No active approvals.', item => row(`${item.agent} · ${item.route}`,
     `${item.method} · ${item.stale_policy ? 'Policy changed. Request again' : item.approved ? 'Approved, awaiting use' : `${item.approvals_recorded} of ${item.approvals_required} approvals`} · Expires in ${item.expires_in_seconds}s`,
     button('Inspect', event => inspect(item.id, event.currentTarget))));
-  list('key-list', data.keys, 'No active keys at refresh.', item => row(`${item.agent} · ${item.id}`,
-    `${item.routes.join(', ')} · ${item.issuer ? `Issued by ${item.issuer}` : 'No operator issuer'}${item.suspended ? ' · Suspended' : ''} · ${item.expires_in_seconds}s remaining at refresh`,
-    button('Revoke', () => {
+  const keyList = $('key-list');
+  const focusedKeyAction = document.activeElement;
+  const focusedKeyIndex = [...keyList.querySelectorAll('button')].indexOf(focusedKeyAction);
+  list('key-list', data.keys, 'No active keys at refresh.', item => {
+    const revoke = button('Revoke', () => {
       if (window.confirm('Revoke this workload key and remove its pending approvals?')) {
         mutate(`/v1/keys/${encodeURIComponent(item.id)}`, {method: 'DELETE'}, 'Workload key revoked.');
       }
-    }, 'danger')));
+    }, 'danger');
+    revoke.dataset.keyId = item.id;
+    return row(`${item.agent} · ${item.id}`,
+      `${item.routes.join(', ')} · ${item.issuer ? `Issued by ${item.issuer}` : 'No operator issuer'}${item.suspended ? ' · Suspended' : ''} · ${item.expires_in_seconds}s remaining at refresh`,
+      revoke);
+  });
+  if (focusedKeyIndex >= 0) {
+    const actions = [...keyList.querySelectorAll('button')];
+    const sameKey = actions.find(action => action.dataset.keyId === focusedKeyAction.dataset.keyId);
+    (sameKey ?? actions[Math.min(focusedKeyIndex, actions.length - 1)] ?? $('key-list-title')).focus();
+  }
   list('route-list', data.routes, 'No configured routes.', route => {
     const controls = [
       route.domain_allowed ? 'Domain permitted' : 'Domain blocked',
