@@ -7,6 +7,7 @@ const {join} = require('node:path');
 const {JSDOM} = require('jsdom');
 
 const root = join(__dirname, '../../src/console');
+const platform = join(__dirname, '../../vendor/soulsteads-platform');
 const dom = new JSDOM(readFileSync(join(root, 'index.html'), 'utf8'), {
   url: 'https://gateway.example.test/console',
   runScripts: 'outside-only',
@@ -50,7 +51,8 @@ window.fetch = async (url) => {
   for (const tag of doc.querySelectorAll('script[src]')) {
     const file = tag.getAttribute('src').split('/').at(-1);
     const {runInContext} = require('node:vm');
-    runInContext(readFileSync(join(root, file), 'utf8'), dom.getInternalVMContext(), {filename:file});
+    const directory = file === 'config-storage.js' ? platform : root;
+    runInContext(readFileSync(join(directory, file), 'utf8'), dom.getInternalVMContext(), {filename:file});
   }
   await settle();
   const authPanel = $('auth-panel');
