@@ -16,12 +16,16 @@ prepare and load a loopback-only per-user service from a logged-in session. Save
 ```sh
 cargo install --locked --path . --root "$HOME/.soulsteads"
 export PATH="$HOME/.soulsteads/bin:$PATH"
-python3 scripts/install-launch-agent.py "$(command -v soulsteads-agent-gateway)"
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.soulsteads.agent-gateway.plist"
+python3 scripts/install-launch-agent.py "$(command -v soulsteads-agent-gateway)" --start
 launchctl print "gui/$(id -u)/org.soulsteads.agent-gateway"
 ```
 
-Open <http://127.0.0.1:8081/console>. The bootstrap key, policy and operator
+On a fresh local install, the launcher opens a browser to create your owner
+username and password. Reopen the private `~/.soulsteads/gateway/open-setup.html`
+file on that Mac if the window is not visible. Use `--require-setup-code` for
+manual enrollment, and omit `--start` to stage the unit for later activation.
+For an existing installation, open <http://127.0.0.1:8081/console>.
+The bootstrap key, policy and operator
 database live under `~/.soulsteads/gateway`. The
 database's adjacent `.lock` file coordinates the Gateway and offline recovery
 processes. Keep it with the database while either process is running. The
@@ -40,6 +44,12 @@ Run from the checkout on Linux with systemd 247 or newer, Bash, OpenSSL, and the
 ```sh
 scripts/install-service.sh --user install
 ```
+
+On a fresh user install, create your owner username and password in the browser
+opened by setup. If needed, open `~/.soulsteads/gateway/open-setup.html` on that
+computer. The launcher expires after 15 minutes. For manual enrollment, run
+`scripts/install-service.sh --require-setup-code --user install` and use the code
+from the host.
 
 For a machine-managed installation, first save your private policy at `/etc/soulsteads/gateway/gateway.json`. On a new host the shared `/etc/soulsteads/` ancestor must be root-owned and traversal-only (mode 0711), so non-root sibling services can access their own authorized configuration without listing the shared directory. The Gateway product directory remains mode 0700, and its policy and bootstrap credential remain mode 0600. If provisioning the policy before the installer, create a missing shared ancestor with mode 0711 and the Gateway directory with mode 0700. Do not change an existing shared directory automatically; an administrator must review its contents and deliberately arrange safe traversal if it currently blocks sibling accounts. Existing non-writable modes granting group and other traversal are preserved. Run the script with administrator privileges and pass the absolute path to a trusted executable. If building from source, build it separately as your normal user.
 

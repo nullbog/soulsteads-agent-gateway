@@ -234,7 +234,16 @@ async fn inventory(State(app): State<App>, headers: HeaderMap) -> Response {
     result.unwrap_or_else(error_response)
 }
 
-pub(crate) fn asset(body: &'static str, content_type: &'static str) -> Response {
+pub(crate) fn registration_page(grant: &str) -> Response {
+    let page = include_str!("console/index.html").replacen(
+        "<head>",
+        &format!("<head><meta name=\"soulsteads-local-registration\" content=\"{grant}\">"),
+        1,
+    );
+    asset(page, "text/html; charset=utf-8")
+}
+
+pub(crate) fn asset(body: impl IntoResponse, content_type: &'static str) -> Response {
     let mut response = no_store(([(header::CONTENT_TYPE, content_type)], body).into_response());
     let headers = response.headers_mut();
     if content_type.starts_with("text/html") {

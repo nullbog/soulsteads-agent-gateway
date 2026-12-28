@@ -10,10 +10,12 @@ usage() {
     cat >&2 <<'USAGE'
 Install the Soulsteads Agent Gateway service to give agents scoped access to external tools.
 
-Usage: install-service.sh --user|--system install|update [BINARY]
+Usage: install-service.sh [--require-setup-code] --user|--system install|update [BINARY]
        install-service.sh --user|--system uninstall
 
 --user manages your own systemd instance. Run --system as root (for example via sudo).
+Fresh user installs open a private local owner setup launcher when a desktop is available.
+Use --require-setup-code to enroll manually. System and remote installations use a setup code.
 Pass the installed Gateway binary, or put it on PATH. Save your private policy before installing.
 Uninstall removes the managed unit (and system-service copy). Shared user commands, configuration and state are preserved.
 Documentation: https://github.com/soulsteads/soulsteads-agent-gateway/blob/main/docs/service.md
@@ -88,6 +90,11 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 Restart=on-failure
 RestartSec=2s
 UNIT
+    if [[ ${local_registration:-false} = true ]]; then
+        printf 'Environment=GATEWAY_LOCAL_REGISTRATION_DIR=%s\n' "$unit_config"
+    else
+        printf 'UnsetEnvironment=GATEWAY_LOCAL_REGISTRATION_DIR\n'
+    fi
     if [[ $scope = --system ]]; then
         cat <<'UNIT'
 DynamicUser=yes
@@ -168,9 +175,23 @@ show_next_steps() {
         manager_name="sudo systemctl"
         key_command="sudo cat"
     fi
-    printf '\nOpen http://127.0.0.1:%s/console on this host.\n' "$admin_port"
-    printf 'If the console asks for first-time setup, retrieve the key privately with:\n  %s -- %q\n' \
-        "$key_command" "$config_dir/bootstrap-key"
+    local launcher="$config_dir/open-setup.html"
+    if [[ $local_registration = true ]]; then
+        for ((attempt=0; attempt<50; attempt++)); do
+            [[ -f $launcher && ! -L $launcher ]] && break
+            sleep 0.1
+        done
+    fi
+    if [[ $local_registration = true && -f $launcher && ! -L $launcher ]]; then
+        printf '\nOpen this private file to create the first Gateway owner:\n  %s\n' "$launcher"
+        if [[ -n ${DISPLAY:-} || -n ${WAYLAND_DISPLAY:-} ]] && command -v xdg-open >/dev/null; then
+            (exec {lock_fd}>&-; xdg-open "$launcher" >/dev/null 2>&1) &
+        fi
+    else
+        printf '\nOpen http://127.0.0.1:%s/console on this host.\n' "$admin_port"
+        printf 'If the console asks for first-time setup, retrieve the key privately with:\n  %s -- %q\n' \
+            "$key_command" "$config_dir/bootstrap-key"
+    fi
     printf 'Create your owner, then confirm your agent’s assigned operations before issuing a workload key.\n'
     printf 'Service status: %s status %s.service\n' "$manager_name" "$service"
     printf 'Policy: %s/gateway.json\n' "$config_dir"
@@ -198,6 +219,11 @@ restore_file() {
 }
 
 manage() {
+    local require_setup_code=false
+    if [[ ${1:-} = --require-setup-code ]]; then
+        require_setup_code=true
+        shift
+    fi
     [[ $# -ge 2 && $# -le 3 ]] || usage
     scope=$1
     case "$scope" in --user|--system) ;; *) usage ;; esac
@@ -206,7 +232,7 @@ manage() {
 
     configure_scope
     local unit="$unit_dir/$service.service" binary="$bin_dir/$service"
-    local lock_fd
+    local lock_fd local_registration=false
     "${manager[@]}" show --property=Version --value >/dev/null ||
         fail "The selected systemd manager is unavailable."
     if [[ -e $unit || -L $unit ]]; then
@@ -264,6 +290,16 @@ manage() {
         if [[ $action != update ]]; then
             cmp -s -- "$input" "$binary" && [[ -x $binary ]] ||
                 fail "Refusing to overwrite $binary; select an identical installed CLI or explicitly update the managed service."
+        fi
+    fi
+    if [[ $scope = --user && $require_setup_code = false &&
+        -z ${SSH_CONNECTION+x} && -z ${SSH_CLIENT+x} && -z ${SSH_TTY+x} ]]; then
+        if [[ $action = install && ! -e $unit && ! -e $config_dir/bootstrap-key &&
+            ! -L $config_dir/bootstrap-key ]]; then
+            local_registration=true
+        elif [[ -f $unit ]] &&
+            grep -Fxq "Environment=GATEWAY_LOCAL_REGISTRATION_DIR=$unit_config" "$unit"; then
+            local_registration=true
         fi
     fi
     make_config

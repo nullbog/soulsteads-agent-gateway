@@ -12,7 +12,7 @@ use argon2::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path as PathParam, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, OriginalUri, Path as PathParam, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
@@ -636,6 +636,16 @@ impl Store {
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
     }
 
+    pub(crate) fn local_setup_available(&self) -> bool {
+        self.inner.sso.read().is_ok_and(|sso| sso.is_none())
+            && self.connection().is_ok_and(|db| {
+                db.query_row("SELECT COUNT(*) FROM operators", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .is_ok_and(|count| count == 0)
+            })
+    }
+
     pub(crate) fn rule_revisions(&self, before: Option<u64>) -> Result<Vec<u64>, StatusCode> {
         let db = self.connection()?;
         let mut statement = db.prepare(
@@ -818,12 +828,15 @@ struct AccountPatch {
 struct AuthStatus {
     mode: &'static str,
     sso: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    local_setup: bool,
 }
 
 pub(crate) fn routes() -> Router<crate::App> {
     Router::new()
         .route("/v1/auth/status", get(auth_status))
         .route("/v1/auth/setup", post(setup))
+        .route("/v1/auth/local-setup", post(setup_local))
         .route("/v1/auth/sso", post(sso_login))
         .route("/v1/auth/session", delete(logout))
         .route("/v1/users", get(list_users).post(create_user))
@@ -968,6 +981,7 @@ async fn auth_status(State(app): State<crate::App>) -> Response {
             Json(AuthStatus {
                 mode: "legacy",
                 sso: false,
+                local_setup: false,
             }),
         );
     };
@@ -993,6 +1007,12 @@ async fn auth_status(State(app): State<crate::App>) -> Response {
         Json(AuthStatus {
             mode: if exists { "login" } else { "setup" },
             sso: exists && sso,
+            local_setup: !exists
+                && !sso
+                && app
+                    .local_setup
+                    .as_ref()
+                    .is_some_and(|setup| setup.pending()),
         }),
     )
 }
@@ -1047,6 +1067,36 @@ async fn setup(
     if !bool::from(supplied_fingerprint.ct_eq(&app.admin)) {
         return reply(StatusCode::UNAUTHORIZED, ());
     }
+    complete_setup(&app, store, input, false).await
+}
+
+async fn setup_local(
+    State(app): State<crate::App>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    Json(input): Json<Credentials>,
+) -> Response {
+    let (Some(store), Some(setup)) = (app.accounts.clone(), &app.local_setup) else {
+        return reply(StatusCode::NOT_FOUND, ());
+    };
+    if uri.query().is_some()
+        || uri.authority().is_some()
+        || !setup.valid_grant(&headers, crate::bearer(&headers).unwrap_or(""))
+    {
+        return reply(StatusCode::UNAUTHORIZED, ());
+    }
+    if !store.local_setup_available() {
+        return reply(StatusCode::CONFLICT, ());
+    }
+    complete_setup(&app, store, input, true).await
+}
+
+async fn complete_setup(
+    app: &crate::App,
+    store: Arc<Store>,
+    input: Credentials,
+    local: bool,
+) -> Response {
     if !valid_username(&input.username) || !valid_password(&input.password) {
         return reply(StatusCode::BAD_REQUEST, ());
     }
@@ -1059,6 +1109,19 @@ async fn setup(
     };
     let inserted = blocking(move || {
         let mut db = store.connection()?;
+        let local_sso = if local {
+            let sso = store
+                .inner
+                .sso
+                .read()
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if sso.is_some() {
+                return Err(StatusCode::CONFLICT);
+            }
+            Some(sso)
+        } else {
+            None
+        };
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -1074,12 +1137,18 @@ async fn setup(
         )
         .map_err(|_| StatusCode::CONFLICT)?;
         tx.commit().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        drop(local_sso);
         // Publish the setup session under the same lock as login and rotation.
         session(&store, username, Role::Owner)
     })
     .await;
     match inserted {
-        Ok(Ok(s)) => login_response(StatusCode::CREATED, s),
+        Ok(Ok(s)) => {
+            if let Some(setup) = &app.local_setup {
+                setup.finish();
+            }
+            login_response(StatusCode::CREATED, s)
+        }
         Ok(Err(e)) | Err(e) => reply(e, ()),
     }
 }

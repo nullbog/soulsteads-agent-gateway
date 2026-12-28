@@ -6,6 +6,13 @@ let currentPreview = null;
 let previewTrigger = null;
 let previewVersion = 0;
 let busy = false;
+const registrationMeta = document.querySelector('meta[name="soulsteads-local-registration"]');
+let registrationGrant = registrationMeta?.content || '';
+if (registrationMeta) {
+  registrationMeta.remove();
+  history.replaceState(null, '', '/console');
+}
+let registrationPending = false;
 
 function notice(message, error = false) {
   $('notice').textContent = message;
@@ -678,6 +685,8 @@ async function showAuth() {
   try {
     const state = await api(null, '/v1/auth/status');
     authMode = state.mode;
+    registrationPending = Boolean(state.local_setup);
+    if (authMode !== 'setup') registrationGrant = '';
     if (!['legacy', 'setup', 'login'].includes(authMode)) throw new Error('Unexpected setup status.');
     ssoEnabled = Boolean(state.sso);
     panel.hidden = authMode === 'legacy';
@@ -695,6 +704,15 @@ function renderAuth() {
   const panel = $('auth-panel');
   panel.replaceChildren();
   const setup = authMode === 'setup';
+  const localSetup = setup && Boolean(registrationGrant);
+  if (setup && registrationPending && !localSetup) {
+    panel.append(
+      element('h2', 'Finish local owner setup'),
+      element('p', 'Open the Gateway setup launcher from the installer to create your username and password.'),
+      button('Check setup status', showAuth),
+    );
+    return;
+  }
   const form = element('form');
   form.className = 'auth-form';
   const user = textInput('text', 'username');
@@ -708,7 +726,10 @@ function renderAuth() {
     user.pattern = '[A-Za-z0-9_.\\-]+';
   }
   panel.append(element('h2', setup ? 'Create the first owner account' : 'Sign in'));
-  if (setup) {
+  if (localSetup) {
+    panel.append(element('p', 'Choose a username and a password of at least 12 characters.'));
+    form.append(field('Username', user), field('Password', password));
+  } else if (setup) {
     panel.append(element('p', 'Use the one-time enrollment code from the gateway host to create your owner username and password. The owner can manage gateway policy, users, and credentials. After enrollment, sign in with those credentials; the code is not a login or recovery credential.'));
     const help = element('p', 'Use a password of at least 12 characters.');
     help.id = 'setup-help';
@@ -736,11 +757,13 @@ function renderAuth() {
     event.preventDefault();
     if (signingIn || session) return;
     signingIn = submit.disabled = true;
-    const secret = bootstrap.value;
+    const secret = localSetup ? registrationGrant : bootstrap.value;
     const body = {username: user.value, password: password.value};
     password.value = bootstrap.value = '';
     try {
-      const result = await api(setup ? {key: secret} : null, `/v1/auth/${setup ? 'setup' : 'login'}`, sendJson('POST', body));
+      const operation = localSetup ? 'local-setup' : setup ? 'setup' : 'login';
+      const result = await api(setup ? {key: secret} : null, `/v1/auth/${operation}`, sendJson('POST', body));
+      registrationGrant = '';
       authMode = 'login';
       const ctx = {key: result.token, role: result.role, username: result.username, localAccount: true, controller: new AbortController()};
       await connectConsole(ctx);
@@ -753,14 +776,21 @@ function renderAuth() {
       }
     } catch (error) {
       if (setup && !session && error.status === 409) {
+        registrationGrant = '';
         await showAuth();
         if (authMode === 'login') {
           notice('The owner account is ready. Sign in with your owner username and password.');
           panel.querySelector('[autocomplete="username"]')?.focus();
         }
       } else if (setup && !session && error.status === 401) {
-        notice('Enter the one-time enrollment code from the Gateway host and try again.', true);
-        bootstrap.focus();
+        if (localSetup) {
+          registrationGrant = '';
+          await showAuth();
+          notice('This setup link expired. Open the current launcher or use the setup code from the Gateway host.', true);
+        } else {
+          notice('Enter the one-time enrollment code from the Gateway host and try again.', true);
+          bootstrap.focus();
+        }
       } else {
         notice(error.message, true);
       }
@@ -769,6 +799,7 @@ function renderAuth() {
     }
   });
   panel.append(form);
+  if (localSetup) user.focus();
   if (ssoEnabled && !setup) {
     const sso = button('Sign in with SSO', async () => {
       if (signingIn || session) return;

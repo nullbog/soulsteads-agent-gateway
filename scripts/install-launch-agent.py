@@ -7,8 +7,10 @@ from pathlib import Path
 import plistlib
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 
 LABEL = "org.soulsteads.agent-gateway"
 
@@ -37,7 +39,7 @@ def publish(path, content, *, reuse=False):
                 raise ValueError(f"expected an owner-private regular file at {path}") from None
 
 
-def install(binary, home, admin_port=8081, agent_port=8080):
+def install(binary, home, admin_port=8081, agent_port=8080, require_setup_code=False):
     binary = binary.resolve(strict=True)
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError("gateway binary must be executable")
@@ -68,19 +70,27 @@ def install(binary, home, admin_port=8081, agent_port=8080):
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or info.st_uid != os.geteuid() or info.st_mode & 0o077):
         raise ValueError(f"expected an owner-private regular policy file at {config}")
+    fresh_local = (
+        not require_setup_code and not os.path.lexists(bootstrap)
+        and not os.path.lexists(state / "operator.sqlite3")
+        and not any(name in os.environ for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+    )
     publish(bootstrap, (secrets.token_hex(32) + "\n").encode(), reuse=True)
+    environment = {
+        "GATEWAY_ADMIN_KEY_FILE": str(bootstrap),
+        "GATEWAY_OPERATOR_DB": str(state / "operator.sqlite3"),
+        "GATEWAY_ADMIN_SOCKET": str(socket),
+        "GATEWAY_ADMIN_BIND": f"127.0.0.1:{admin_port}",
+        "GATEWAY_AGENT_BIND": f"127.0.0.1:{agent_port}",
+        "GATEWAY_PRODUCTION": "0",
+    }
+    if fresh_local:
+        environment["GATEWAY_LOCAL_REGISTRATION_DIR"] = str(state)
     publish(unit, plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [str(binary), str(config)],
         "WorkingDirectory": str(state),
-        "EnvironmentVariables": {
-            "GATEWAY_ADMIN_KEY_FILE": str(bootstrap),
-            "GATEWAY_OPERATOR_DB": str(state / "operator.sqlite3"),
-            "GATEWAY_ADMIN_SOCKET": str(socket),
-            "GATEWAY_ADMIN_BIND": f"127.0.0.1:{admin_port}",
-            "GATEWAY_AGENT_BIND": f"127.0.0.1:{agent_port}",
-            "GATEWAY_PRODUCTION": "0",
-        },
+        "EnvironmentVariables": environment,
         "Umask": 0o077,
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
@@ -93,12 +103,29 @@ def main():
     parser.add_argument("binary", type=Path, help="path to the installed Gateway executable")
     parser.add_argument("--admin-port", type=int, default=8081)
     parser.add_argument("--agent-port", type=int, default=8080)
+    parser.add_argument("--require-setup-code", action="store_true", help="Use the manual host enrollment code.")
+    parser.add_argument("--start", action="store_true", help="Load the LaunchAgent from this graphical session.")
     args = parser.parse_args()
     if sys.platform != "darwin" or os.geteuid() == 0:
         parser.error("run as the intended unprivileged user on macOS")
     try:
-        unit = install(args.binary, Path.home(), args.admin_port, args.agent_port)
-    except (OSError, ValueError) as exc:
+        unit = install(args.binary, Path.home(), args.admin_port, args.agent_port, args.require_setup_code)
+        if args.start:
+            subprocess.run(["/bin/launchctl", "bootstrap", f"gui/{os.geteuid()}", str(unit)], check=True)
+            with unit.open("rb") as file:
+                environment = plistlib.load(file)["EnvironmentVariables"]
+            if directory := environment.get("GATEWAY_LOCAL_REGISTRATION_DIR"):
+                launcher = Path(directory) / "open-setup.html"
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if launcher.is_file() and not launcher.is_symlink():
+                        subprocess.run(["/usr/bin/open", str(launcher)], check=True)
+                        print(f"Opened {launcher} for first-owner setup.")
+                        return
+                    time.sleep(0.1)
+            print(f"Open http://127.0.0.1:{args.admin_port}/console to finish setup.")
+            return
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"{exc}\n")
     print(f"Installed {unit}. Load it with launchctl from your macOS session.")
 

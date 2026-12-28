@@ -48,6 +48,7 @@ mod decision_settings;
 mod form_login;
 mod governance;
 mod limits;
+mod local_setup;
 mod oauth;
 mod openbao;
 #[cfg(test)]
@@ -119,6 +120,7 @@ struct App {
     connection_selection: Arc<Mutex<connections::PendingSelection>>,
     oauth: Arc<oauth::Providers>,
     accounts: Option<Arc<operators::Store>>,
+    local_setup: Option<Arc<local_setup::LocalSetup>>,
     settings_storage: Option<Arc<settings_storage::Storage>>,
     autofill_gate: Arc<tokio::sync::RwLock<()>>,
     production: bool,
@@ -238,6 +240,7 @@ impl App {
             browser_access_gate: Default::default(),
             workload_tls: Default::default(),
             accounts: None,
+            local_setup: None,
             settings_storage: None,
             autofill_gate: Default::default(),
             production: false,
@@ -1263,6 +1266,7 @@ fn routers(app: App) -> (Router, Router) {
             .merge(workload_enrollment::owner_routes())
             .merge(browser_access::owner_routes())
             .merge(console::routes())
+            .merge(local_setup::routes())
             .merge(connections::routes())
             .merge(operators::routes())
             .merge(request_rules::routes())
@@ -1367,6 +1371,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )?;
     let app = App::new(config, admin.as_bytes(), |name| env::var(name).ok())?;
     let managed_db = env::var_os("GATEWAY_OPERATOR_DB");
+    let local_setup_directory =
+        env::var_os("GATEWAY_LOCAL_REGISTRATION_DIR").map(std::path::PathBuf::from);
+    let fresh_operator_store = local_setup_directory.is_some()
+        && managed_db.as_ref().is_some_and(|path| {
+            std::fs::symlink_metadata(path)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        });
     let production = match env::var("GATEWAY_PRODUCTION").as_deref() {
         Ok("1") => true,
         Err(env::VarError::NotPresent) | Ok("0") => false,
@@ -1406,7 +1417,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let mut app = app;
     app.production = production;
-    let app = match managed_db {
+    let mut app = match managed_db {
         Some(path) => app.enable_accounts(std::path::Path::new(&path))?,
         None => app,
     };
@@ -1424,10 +1435,53 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let workload = app.clone();
     if browser.is_some() && app.accounts.is_none() {
         return Err("browser access requires GATEWAY_OPERATOR_DB".into());
     }
+    let admin_addr: SocketAddr = env::var("GATEWAY_ADMIN_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:8081".into())
+        .parse()?;
+    if !admin_addr.ip().is_loopback() {
+        return Err("admin listener must bind to loopback".into());
+    }
+    let agent_addr: SocketAddr = env::var("GATEWAY_AGENT_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:8080".into())
+        .parse()?;
+    let admin_listener = TcpListener::bind(admin_addr).await?;
+    let agent_listener = TcpListener::bind(agent_addr).await?;
+    let local_admin = admin_listener.local_addr()?;
+    let local_registration_eligible = !production
+        && !rustix::process::geteuid().is_root()
+        && tls.is_none()
+        && local_admin.ip() == std::net::Ipv4Addr::LOCALHOST
+        && agent_addr.ip().is_loopback()
+        && app
+            .accounts
+            .as_ref()
+            .is_some_and(|store| store.local_setup_available())
+        && [
+            "GATEWAY_OPERATOR_SSO_CONFIG",
+            "GATEWAY_OPERATOR_SSO_KEY",
+            "GATEWAY_OPERATOR_SSO_KEY_FILE",
+            "SSH_CONNECTION",
+            "SSH_CLIENT",
+            "SSH_TTY",
+        ]
+        .iter()
+        .all(|name| env::var_os(name).is_none());
+    if local_registration_eligible
+        && let Some(directory) = local_setup_directory
+            .as_deref()
+            .filter(|path| path.is_absolute())
+    {
+        match local_setup::LocalSetup::load(directory, local_admin.port(), fresh_operator_store) {
+            Ok(setup) => app.local_setup = setup.map(Arc::new),
+            Err(error) => {
+                tracing::warn!(%error, "local registration unavailable; use the host setup code")
+            }
+        }
+    }
+    let workload = app.clone();
     #[cfg(unix)]
     let mut reload_signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     #[cfg(unix)]
@@ -1464,18 +1518,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     let (admin, agent) = routers(app);
-    let admin_addr: SocketAddr = env::var("GATEWAY_ADMIN_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8081".into())
-        .parse()?;
-    if !admin_addr.ip().is_loopback() {
-        return Err("admin listener must bind to loopback".into());
-    }
-    let agent_addr: SocketAddr = env::var("GATEWAY_AGENT_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8080".into())
-        .parse()?;
-    let admin_listener = TcpListener::bind(admin_addr).await?;
-    let agent_listener = TcpListener::bind(agent_addr).await?;
-    tracing::info!(admin = %admin_listener.local_addr()?, agent = %agent_listener.local_addr()?, "gateway listening");
+    tracing::info!(admin = %local_admin, agent = %agent_listener.local_addr()?, "gateway listening");
     tokio::select! {
         result = axum::serve(admin_listener, admin.clone()) => result?,
         result = admin_socket::serve(socket_path, admin) => result?,
