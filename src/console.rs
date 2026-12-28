@@ -237,6 +237,9 @@ async fn inventory(State(app): State<App>, headers: HeaderMap) -> Response {
 pub(crate) fn asset(body: &'static str, content_type: &'static str) -> Response {
     let mut response = no_store(([(header::CONTENT_TYPE, content_type)], body).into_response());
     let headers = response.headers_mut();
+    if content_type.starts_with("text/html") {
+        headers.insert("x-soulsteads-product", HeaderValue::from_static("gateway"));
+    }
     headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"));
     headers.insert(
         header::REFERRER_POLICY,
