@@ -50,8 +50,8 @@ async function stop(){
   const p=instance;instance=null;p.kill('SIGTERM');
   await Promise.race([once(p,'exit'),wait(2000).then(()=>{if(p.exitCode===null)p.kill('SIGKILL')})]);
 }
-async function pageFor(origin){
-  const context=await browser.newContext();
+async function pageFor(origin,contextOptions={}){
+  const context=await browser.newContext(contextOptions);
   // No browser requests may escape the single disposable local origin.
   await context.route('**/*',route=>route.request().url().startsWith(origin+'/') ? route.continue():route.abort());
   const page=await context.newPage();
@@ -78,6 +78,56 @@ async function logout(page){
   await page.getByText('Signed out.',{exact:true}).waitFor();
   assert.equal(await page.locator('#workspace').isVisible(),false);
   assert.equal(await page.locator('#auth-panel').getByLabel('Password',{exact:true}).inputValue(),'');
+}
+async function nativeLogout(origin){
+  const userAgent='Mozilla/5.0 AppleWebKit/537.36 SoulsteadsDesktop/gateway';
+  const page=await pageFor(origin,{userAgent});
+  const context=page.context();
+  await normalLogin(page);
+  assert.equal((await context.cookies(origin+'/v1/auth/session')).length,1);
+  const signOut=page.getByRole('button',{name:'Sign out',exact:true});
+  const signIn=page.getByRole('button',{name:'Sign in',exact:true});
+  let intercept;
+  const pending=new Promise(resolve=>{intercept=resolve});
+  const holdLogout=route=>{
+    if(route.request().method()==='DELETE') {
+      intercept(route);
+      return;
+    }
+    return route.fallback();
+  };
+  await page.route('**/v1/auth/session',holdLogout);
+  await signOut.click();
+  const request=await pending;
+  assert.equal(await page.locator('#notice').textContent(),'Signing out…');
+  assert.equal(await signIn.isVisible(),false);
+  assert.equal(await signOut.isDisabled(),true);
+  await request.abort();
+  await page.getByText('Gateway could not confirm sign-out. Try again when the service is available.',{exact:true}).waitFor();
+  assert.equal(await signIn.isVisible(),false);
+  assert.equal(await signOut.isEnabled(),true);
+  assert.equal((await context.cookies(origin+'/v1/auth/session')).length,1);
+  await page.unroute('**/v1/auth/session',holdLogout);
+  await signOut.click();
+  await signIn.waitFor();
+  await page.close();
+  assert.deepEqual(await context.cookies(origin+'/v1/auth/session'),[]);
+
+  const stale=await context.newPage();
+  await stale.goto(origin+'/console');
+  await normalLogin(stale);
+  const replacement=await context.request.post(origin+'/v1/auth/login',{
+    headers:{Origin:origin,'X-Soulsteads-Desktop':'1','User-Agent':userAgent},
+    data:{username:'fixture-owner',password}
+  });
+  assert.equal(replacement.status(),200);
+  await stale.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await stale.getByText('Desktop session ended. Sign in again.',{exact:true}).waitFor();
+  assert.equal(await stale.locator('#workspace').isVisible(),false);
+  const reopened=await context.newPage();
+  await reopened.goto(origin+'/console');
+  await reopened.locator('#identity').getByText('fixture-owner · owner',{exact:true}).waitFor();
+  await context.close();
 }
 async function cancelConnection(page,origin){
   await page.getByRole('link',{name:'Connections',exact:true}).press('Enter');
@@ -141,7 +191,8 @@ async function cancelConnection(page,origin){
   await normalLogin(reopened);
   await logout(reopened);
   await reopened.context().close();
-  console.log('Gateway actual compiled loopback + Chromium: owner enrollment, stale refusal, connection cancellation focus, logout, login and restart passed.');
+  await nativeLogout(restarted);
+  console.log('Gateway actual compiled loopback + Chromium: browser owner lifecycle and desktop sign-out acknowledgement, retry and stale-window isolation passed.');
 })().catch(err=>{
   let message=String(err?.stack||err);
   console.error(message.replaceAll(boot,'[test-only]').replaceAll(password,'[test-only]'));

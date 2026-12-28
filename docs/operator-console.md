@@ -81,7 +81,8 @@ When you sign in with a local account in the Linux Gateway app, its private
 profile stores a short-lived HttpOnly session cookie for the admin port.
 Reopening the same port restores the session until its original 12-hour
 expiry. Restarting the Gateway service ends that session. Signing out
-revokes it and clears the cookie.
+revokes it and clears the cookie before the app shows the sign-in form.
+If Gateway cannot confirm sign-out, try again when the service is available.
 
 Disabling an account, changing its role, or resetting its password invalidates
 existing sessions for that account. Log out or lock the console when leaving

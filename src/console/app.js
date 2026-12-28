@@ -670,6 +670,19 @@ $('refresh').addEventListener('click', async () => {
   catch (error) { if (session === context) notice(error.message, true); }
 });
 window.addEventListener('pagehide', () => lock(false));
+if (desktop) window.addEventListener('focus', async () => {
+  const context = session;
+  if (!isDesktopSession(context?.key) || $('lock').disabled) return;
+  try {
+    const signal = AbortSignal.any([context.controller.signal, AbortSignal.timeout(5000)]);
+    await api(context, '/v1/auth/session', {}, {signal});
+  } catch (error) {
+    if (session === context && (error.status === 401 || error.status === 403)) {
+      lock(false);
+      notice('Desktop session ended. Sign in again.', true);
+    }
+  }
+});
 
 // Account and policy controls share the same in-memory session as the workload console.
 let authMode = null;
@@ -931,6 +944,34 @@ $('password-change-form').addEventListener('submit', async event => {
 async function signOut() {
   const current = session;
   const key = current?.role ? current.key : null;
+  if (isDesktopSession(key)) {
+    const control = $('lock');
+    if (control.disabled) return;
+    control.disabled = true;
+    notice('Signing out…');
+    try {
+      await api({key}, '/v1/auth/session', {method: 'DELETE'}, {
+        signal: AbortSignal.timeout(10_000), expectStatus: 204
+      });
+      if (session !== current) return;
+      lock(false);
+      notice('Signed out.');
+      $('auth-panel').querySelector('button, input')?.focus();
+    } catch (error) {
+      if (session !== current) return;
+      if (error.status === 401) {
+        lock(false);
+        notice('Desktop session ended. Sign in again.', true);
+        $('auth-panel').querySelector('button, input')?.focus();
+      } else {
+        notice('Gateway could not confirm sign-out. Try again when the service is available.', true);
+      }
+    } finally {
+      control.disabled = false;
+      if (session === current) control.focus();
+    }
+    return;
+  }
   lock(false);
   $('auth-panel').querySelector('button, input')?.focus();
   if (!key) return;
