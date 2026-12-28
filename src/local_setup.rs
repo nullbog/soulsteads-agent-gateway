@@ -22,34 +22,8 @@ pub(crate) struct LocalSetup {
 }
 
 pub(crate) fn pending_setup_app(directory: &Path) -> Option<(u16, PathBuf)> {
-    use rustix::fs::{Mode, OFlags, open};
-    use std::io::Read;
-
-    let path = directory.join(registration::FILE);
-    let file = std::fs::File::from(
-        open(
-            &path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-            Mode::empty(),
-        )
-        .ok()?,
-    );
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file()
-        || metadata.len() > 4096
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.nlink() != 1
-        || metadata.mode() & 0o777 != 0o600
-    {
-        return None;
-    }
-    let mut content = String::new();
-    file.take(4097).read_to_string(&mut content).ok()?;
-    let (_, target) = content.split_once(r#"<form method="post" action="http://127.0.0.1:"#)?;
-    let (port, _) = target.split_once(registration::PATH)?;
-    let port = port.parse().ok()?;
-    let registration = registration::Registration::load(directory, port, "gateway").ok()??;
-    registration.pending().then_some((port, path))
+    let port = registration::Registration::pending_port(directory, "gateway").ok()??;
+    Some((port, directory.join(registration::FILE)))
 }
 
 impl LocalSetup {
