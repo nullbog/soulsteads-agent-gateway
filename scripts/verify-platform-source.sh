@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI only: fresh trusted checkout before consuming generated components.
-PLATFORM_COMMIT=89cc9b9b4be956610146c7e3aaebe875b60cc197
-PLATFORM_MANIFEST_SHA256=53fe8d9dac389e1881db7ee87eaadc0b3defb6fd8ddd92bf6fb8f77aef4d718a
+PLATFORM_COMMIT=8a04f3085ed33b589180eb2d1be0e52c64a152fe
+PLATFORM_MANIFEST_SHA256=d18f526ebdf0137b2ed69ac7276180702bdab00961f010fed61f55f278809177
 set -euo pipefail
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https

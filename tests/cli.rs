@@ -71,3 +71,30 @@ fn no_argument_uses_the_private_home_policy() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("expected ident"), "{stderr}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn service_status_treats_empty_xdg_config_home_as_unset() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let status = |xdg: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_soulsteads-agent-gateway"));
+        cmd.args(["service", "status", "--json"])
+            .env_clear()
+            .env("HOME", home.path());
+        if let Some(path) = xdg {
+            cmd.env("XDG_CONFIG_HOME", path);
+        }
+        cmd.output().unwrap()
+    };
+    for xdg in [None, Some("")] {
+        let output = status(xdg);
+        assert!(output.status.success(), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["installed"], false);
+    }
+    assert!(!status(Some("relative")).status.success());
+    assert!(home.path().read_dir().unwrap().next().is_none());
+}
