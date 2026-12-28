@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI only: fresh trusted checkout before consuming generated components.
-PLATFORM_COMMIT=828c2f9c92308a651c19890746bc147fd0bcea3a
-PLATFORM_MANIFEST_SHA256=26fedb6b1e2074c8b78efc9444171d20ac626ba9f7f5cdaf212edf9e0fc7e893
+PLATFORM_COMMIT=a946fa985e9eb2a2c29b785ff5934086a713ddfe
+PLATFORM_MANIFEST_SHA256=191c7c4ca9ed31b4293fcd96b1553d9f3048c1b913d008e74f297c5b71d6033a
 set -euo pipefail
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
@@ -29,6 +29,13 @@ python3 -B platform/tooling/component_bundle.py verify-consumer \
   --component rust-config-cli --component rust-config-reviews \
   --component ui-config-storage --component ui-config-storage-css \
   --component rust-local-registration \
+  --component s \
+  --component t \
+  --component - \
+  --component o \
+  --component d \
+  --component c \
+  --component a \
   --manifest-sha256 "$PLATFORM_MANIFEST_SHA256"
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
 

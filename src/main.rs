@@ -23,6 +23,8 @@ mod database;
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_settings.rs"]
 mod product_settings;
+#[path = "../vendor/soulsteads-platform/product_app.rs"]
+mod product_app;
 #[rustfmt::skip]
 #[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
 #[path = "../vendor/soulsteads-platform/strict_json.rs"]
@@ -1329,11 +1331,32 @@ async fn main() -> Result<(), Box<dyn Error>> {
     match config_path.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("-h" | "--help") => {
             println!(
-                "{USAGE}\n       (default: ~/.soulsteads/gateway/gateway.json; system service: /etc/soulsteads/gateway/gateway.json)\n       soulsteads-agent-gateway storage --help\n       soulsteads-agent-gateway --version\n       soulsteads-agent-gateway -h | --help"
+                "{USAGE}\n       (default: ~/.soulsteads/gateway/gateway.json; system service: /etc/soulsteads/gateway/gateway.json)\n       soulsteads-agent-gateway app --help\n       soulsteads-agent-gateway storage --help\n       soulsteads-agent-gateway --version\n       soulsteads-agent-gateway -h | --help"
             );
             return Ok(());
         }
         Some("storage") => return storage_cli::run().await,
+        Some("app") => {
+            use clap::Parser;
+            #[derive(Parser)]
+            #[command(
+                name = "soulsteads-agent-gateway app",
+                about = "Open the independently installed Gateway desktop app."
+            )]
+            struct AppArgs {
+                #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+                port: Option<u16>,
+                /// Open a fresh installation's private enrollment launcher.
+                #[arg(long)]
+                open_setup: Option<std::path::PathBuf>,
+            }
+            let args = AppArgs::parse_from(
+                std::iter::once(std::ffi::OsString::from("soulsteads-agent-gateway app"))
+                    .chain(env::args_os().skip(2)),
+            );
+            return product_app::launch("gateway", args.port, args.open_setup.as_deref())
+                .map_err(Into::into);
+        }
         Some("--version") => {
             println!("soulsteads-agent-gateway {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
