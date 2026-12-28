@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI only: fresh trusted checkout before consuming generated components.
-PLATFORM_COMMIT=a2ba9d065a43a89f96a24dd9d442fcad4c8d7a71
-PLATFORM_MANIFEST_SHA256=b9955b79933c010a07db41b2247d18d31cffbbdafc3e3ffc7a941dffe605b156
+PLATFORM_COMMIT=036620e2d5f4a76c0acf0cfe7292d133fb213e23
+PLATFORM_MANIFEST_SHA256=0935209d0bf730042d18793b8293016fa28bbec3f55e6c8112285e3408f44851
 set -euo pipefail
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
@@ -29,13 +29,7 @@ python3 -B platform/tooling/component_bundle.py verify-consumer \
   --component rust-config-cli --component rust-config-reviews \
   --component ui-config-storage --component ui-config-storage-css \
   --component rust-local-registration \
-  --component s \
-  --component t \
-  --component - \
-  --component o \
-  --component d \
-  --component c \
-  --component a \
+  --component rust-product-app \
   --component rust-user-service \
   --component rust-service-control \
   --component rust-systemd-literal \

@@ -13,6 +13,7 @@ use axum::{
 };
 use serde::Deserialize;
 
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/local_registration.rs"]
 mod registration;
 

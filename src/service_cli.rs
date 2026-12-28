@@ -6,6 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/user_service.rs"]
 #[allow(dead_code)]
 mod user_service;

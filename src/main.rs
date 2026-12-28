@@ -23,6 +23,7 @@ mod database;
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_settings.rs"]
 mod product_settings;
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_app.rs"]
 mod product_app;
 #[rustfmt::skip]
