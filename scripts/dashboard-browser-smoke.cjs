@@ -140,28 +140,50 @@ async function main() {
     await refresh.click();
     await page.locator('#key-list').getByText(`release-agent · ${blockedId}`,{exact:true}).waitFor({state:'attached'});
     assert.equal(await page.locator('#agent').inputValue(),'release-agent');
-    await workloadSetup.click();
-    await page.locator('#keys h2:focus').waitFor();
-    await page.locator('#scopes input[value="read-incidents"]').check();
-    const [admitted]=await Promise.all([
-      page.waitForResponse(res=>res.url()===base+'/v1/keys'&&res.request().method()==='POST'),
-      page.getByRole('button',{name:'Issue key',exact:true}).click()
-    ]);
-    const chosen=admitted.request().postDataJSON();
-    console.log(`Mixed capacity: release-agent control=${blocked.status}; browser selected ${chosen.agent}, POST=${admitted.status()}.`);
-    assert.equal(admitted.status(),201,'shortcut must issue the allowed scope on a workload with capacity');
-    assert.equal(chosen.agent,'status-monitor');
-    assert.deepEqual(chosen.routes,['read-incidents']);
-    const {id:mixedId}=await admitted.json();
-    await page.locator('#key-list').getByText(`status-monitor · ${mixedId}`,{exact:true}).waitFor({state:'attached'});
-    assert.deepEqual((await inventory()).keys.find(key=>key.id===mixedId)?.routes,['read-incidents']);
     assert.deepEqual(mixed.agents.map(agent=>[agent.name,agent.has_key_capacity]),[['release-agent',false],['status-monitor',true],['support-agent',true]]);
-    await page.goBack();
-    await dashboard.getByRole('heading',{name:'Policy dashboard',exact:true}).waitFor();
-    assert.equal(await workloadSetup.count(),0,'a usable key at capacity still satisfies setup');
-    assert.equal((await request('/v1/keys/'+mixedId,'DELETE')).status,204);
-    await refresh.click();
-    await workloadSetup.waitFor({state:'visible'});
+    for (const width of [1280,390]) {
+      await page.setViewportSize({width,height:844});
+      await workloadSetup.click();
+      await page.locator('#keys h2:focus').waitFor();
+      await page.locator('#scopes input[value="read-incidents"]').check();
+
+      // Let the issue response show the key before the resulting inventory redraw.
+      let releaseInventory;
+      const inventoryHeld = new Promise(resolve => { releaseInventory = resolve; });
+      await page.route('**/v1/console/inventory', async route => {
+        const response = await route.fetch();
+        await inventoryHeld;
+        await route.fulfill({response});
+      }, {times:1});
+      const issueKey = page.getByRole('button',{name:'Issue key',exact:true});
+      let mixedId;
+      try {
+        const [admitted]=await Promise.all([
+          page.waitForResponse(res=>res.url()===base+'/v1/keys'&&res.request().method()==='POST'),
+          issueKey.press('Enter')
+        ]);
+        const chosen=admitted.request().postDataJSON();
+        assert.equal(admitted.status(),201,'shortcut must issue the allowed scope on a workload with capacity');
+        assert.equal(chosen.agent,'status-monitor');
+        assert.deepEqual(chosen.routes,['read-incidents']);
+        ({id:mixedId}=await admitted.json());
+        await page.getByRole('button',{name:'Hide key',exact:true}).press('Enter');
+        await page.locator('#issue-button:focus').waitFor();
+      } finally {
+        releaseInventory();
+      }
+      await page.locator('#key-capacity').getByText(/No key capacity at last refresh/).waitFor();
+      assert(await issueKey.isDisabled());
+      await page.locator('#agent:focus').waitFor({timeout:3000});
+      console.log(`Keyboard key dismissal retains focus when delayed capacity arrives at ${width}px.`);
+      assert.deepEqual((await inventory()).keys.find(key=>key.id===mixedId)?.routes,['read-incidents']);
+      await page.goBack();
+      await dashboard.getByRole('heading',{name:'Policy dashboard',exact:true}).waitFor();
+      assert.equal(await workloadSetup.count(),0,'a usable key at capacity still satisfies setup');
+      assert.equal((await request('/v1/keys/'+mixedId,'DELETE')).status,204);
+      await refresh.click();
+      await workloadSetup.waitFor({state:'visible'});
+    }
 
     // Suspended keys are unusable but still occupy slots in server admission.
     const statusId=await seedKey('status-monitor','read-incidents',issuerToken);

@@ -147,7 +147,8 @@ function issuableWorkloadRoutes(agent, destinations) {
 }
 
 function renderScopes(keep = []) {
-  const agent = data.agents.find(item => item.name === $('agent').value);
+  const agentSelect = $('agent');
+  const agent = data.agents.find(item => item.name === agentSelect.value);
   const routes = issuableWorkloadRoutes(agent, permittedDestinations(data.routes));
   const atCapacity = routes.length > 0 && agent.has_key_capacity === false;
   const capacity = $('key-capacity');
@@ -166,7 +167,10 @@ function renderScopes(keep = []) {
     label.append(input, ` ${route} · ${mode}`);
     $('scopes').append(label);
   }
-  $('issue-button').disabled = !routes.length || atCapacity;
+  const issue = $('issue-button');
+  const issueFocused = document.activeElement === issue;
+  issue.disabled = !routes.length || atCapacity;
+  if (issue.disabled && issueFocused) agentSelect.focus();
 }
 
 function render(inventory) {
