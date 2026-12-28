@@ -40,13 +40,13 @@ async function start(enable, remote = false) {
   if (remote) env.SSH_CONNECTION = 'fixture';
   service=spawn(process.env.GATEWAY_BIN || resolve(__dirname, '../target/debug/soulsteads-agent-gateway'), [join(directory,'gateway.json')], {env});
   for(const stream of [service.stdout,service.stderr]) stream.on('data',chunk=>log+=chunk);
-  for(let attempt=0;attempt<100;attempt++){
+  for(let attempt=0;attempt<300;attempt++){
     const port=log.replace(/\x1b\[[0-9;]*m/g,'').match(/admin=127\.0\.0\.1:(\d+)/)?.[1];
     if(port) return 'http://127.0.0.1:'+port;
     if(service.exitCode!==null) throw Error(log);
     await delay(50);
   }
-  throw Error('Gateway did not start');
+  throw Error('Gateway did not start: '+log);
 }
 async function api(origin, path, options={}) {
   if (path.startsWith('/setup/open')) {
