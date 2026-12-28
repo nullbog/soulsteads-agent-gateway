@@ -1356,8 +1356,38 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 std::iter::once(std::ffi::OsString::from("soulsteads-agent-gateway app"))
                     .chain(env::args_os().skip(2)),
             );
-            return product_app::launch("gateway", args.port, args.open_setup.as_deref())
-                .map_err(Into::into);
+            let preference = product_app::preferred_port("gateway", args.port)?;
+            let directory = env::var_os("GATEWAY_LOCAL_REGISTRATION_DIR")
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| {
+                    env::var_os("HOME")
+                        .map(std::path::PathBuf::from)
+                        .filter(|path| path.is_absolute())
+                        .map(|home| home.join(".soulsteads/gateway"))
+                });
+            let pending = if let Some(path) = args.open_setup.as_deref() {
+                path.parent()
+                    .and_then(local_setup::pending_setup_app)
+                    .filter(|(_, candidate)| candidate == path)
+            } else {
+                directory
+                    .as_deref()
+                    .and_then(local_setup::pending_setup_app)
+            };
+            let port = preference
+                .or_else(|| pending.as_ref().map(|(port, _)| *port))
+                .or_else(|| {
+                    let bind: SocketAddr = env::var("GATEWAY_ADMIN_BIND").ok()?.parse().ok()?;
+                    (bind.ip() == std::net::Ipv4Addr::LOCALHOST && bind.port() != 0)
+                        .then_some(bind.port())
+                });
+            let open_setup = args.open_setup.or_else(|| {
+                pending
+                    .filter(|(setup_port, _)| Some(*setup_port) == port)
+                    .map(|(_, path)| path)
+            });
+            return product_app::launch("gateway", port, open_setup.as_deref()).map_err(Into::into);
         }
         Some("--version") => {
             println!("soulsteads-agent-gateway {}", env!("CARGO_PKG_VERSION"));

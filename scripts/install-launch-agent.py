@@ -59,7 +59,11 @@ def install(binary, home, admin_port=8081, agent_port=8080, require_setup_code=F
         raise ValueError("the macOS home path is too long for the admin socket")
     private_directory(suite)
     private_directory(state)
-    unit_dir.mkdir(parents=True, exist_ok=True)
+    unit_dir.parent.mkdir(mode=0o700, exist_ok=True)
+    library = unit_dir.parent.lstat()
+    if not stat.S_ISDIR(library.st_mode) or library.st_uid != os.geteuid() or library.st_mode & 0o022:
+        raise ValueError(f"Refusing unsafe LaunchAgent parent directory: {unit_dir.parent}")
+    unit_dir.mkdir(mode=0o700, exist_ok=True)
     info = unit_dir.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise ValueError(f"expected an owner-controlled LaunchAgents directory at {unit_dir}")

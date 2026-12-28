@@ -85,8 +85,9 @@ The two modes use separate configuration, credentials, state and ports. The syst
 
 With the Linux Gateway desktop app installed, open the running console with
 `soulsteads-agent-gateway app`. Pass `--port 9081` for the system service.
-To complete fresh owner setup in the app, add `--open-setup` with the
-absolute path printed by the installer.
+While owner setup is pending for a local user installation, the app opens
+its private launcher. To select another launcher, add `--open-setup` with
+the absolute path printed by the installer.
 
 Use a private terminal to retrieve the bootstrap key when the console asks for the one-time enrollment code to create the first owner.
 

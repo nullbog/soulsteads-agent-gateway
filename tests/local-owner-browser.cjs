@@ -3,13 +3,14 @@
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
-const { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } = require('node:fs');
-const { spawn } = require('node:child_process');
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } = require('node:fs');
+const { spawn, spawnSync } = require('node:child_process');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
 const directory = mkdtempSync(join(process.env.HOME, '.gateway-registration.'));
+const gateway = process.env.GATEWAY_BIN || resolve(__dirname, '../target/debug/soulsteads-agent-gateway');
 const path = join(directory, 'open-setup.html');
 const bootstrap = randomBytes(32).toString('hex');
 const password = 'fixture-' + randomBytes(24).toString('hex');
@@ -38,7 +39,7 @@ async function start(enable, remote = false) {
   };
   if (enable) env.GATEWAY_LOCAL_REGISTRATION_DIR = directory;
   if (remote) env.SSH_CONNECTION = 'fixture';
-  service=spawn(process.env.GATEWAY_BIN || resolve(__dirname, '../target/debug/soulsteads-agent-gateway'), [join(directory,'gateway.json')], {env});
+  service=spawn(gateway, [join(directory,'gateway.json')], {env});
   for(const stream of [service.stdout,service.stderr]) stream.on('data',chunk=>log+=chunk);
   for(let attempt=0;attempt<300;attempt++){
     const port=log.replace(/\x1b\[[0-9;]*m/g,'').match(/admin=127\.0\.0\.1:(\d+)/)?.[1];
@@ -71,12 +72,44 @@ async function verifyConditionalModes() {
   rmSync(join(directory,'operator.sqlite3'));
 }
 
+function verifyAppDispatch(origin) {
+  if (process.platform !== 'linux') return;
+  const port = new URL(origin).port;
+  const different = String(Number(port) === 65535 ? 65534 : Number(port) + 1);
+  const bin = join(directory, '.local/bin');
+  const config = join(directory, 'config');
+  const preference = join(config, 'soulsteads/desktop/gateway.port');
+  mkdirSync(bin, {recursive:true,mode:0o700});
+  mkdirSync(join(config,'soulsteads/desktop'), {recursive:true,mode:0o700});
+  writeFileSync(join(bin,'soulsteads-gateway-desktop'),
+    '#!/bin/sh\nprintf "%s\\n" "$@"\n', {mode:0o700});
+
+  const launch = (...args) => {
+    const launched = spawnSync(gateway, ['app', ...args], {
+      timeout: 5000, encoding: 'utf8',
+      env: {HOME:directory, DISPLAY:':99', XDG_CONFIG_HOME:config, GATEWAY_LOCAL_REGISTRATION_DIR:directory},
+    });
+    assert.equal(launched.status,0,launched.stderr);
+    return launched.stdout.trim().split('\n');
+  };
+  const launchSetup = ['--port',port,'--open-setup',path];
+  assert.deepEqual(launch(),launchSetup);
+  assert.deepEqual(launch('--open-setup',path),launchSetup);
+  assert.deepEqual(launch('--port',different),['--port',different]);
+  writeFileSync(preference,different+'\n',{mode:0o600});
+  assert.deepEqual(launch(),['--port',different]);
+  assert.deepEqual(launch('--port',port),launchSetup);
+  rmSync(preference);
+  console.log('Gateway app passed pending setup, explicit port and desktop preference selection.');
+}
+
 (async()=>{
   await verifyConditionalModes();
   const origin=await start(true);
   assert.equal(statSync(path).mode & 0o777,0o600);
   const source=readFileSync(path,'utf8');
   assert.match(source,/form method="post"/);
+  verifyAppDispatch(origin);
   const ticket=source.match(/name="ticket" value="([a-f0-9]{64})"/)[1];
   secrets.push(ticket);
   assert.notEqual(ticket,bootstrap);
