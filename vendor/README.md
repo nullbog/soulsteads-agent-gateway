@@ -1,12 +1,13 @@
 # Pinned Platform source and generated components
 
-[Platform source commit](https://github.com/soulsteads/soulsteads-platform/tree/46b6f52cf56e80fc1bd312604eeb3c8795de116d)
-(`46b6f52cf56e80fc1bd312604eeb3c8795de116d`).
+[Platform source commit](https://github.com/soulsteads/soulsteads-platform/tree/b5716aabd2b0a35a3668f3834d434c9fb81a23c8)
+(`b5716aabd2b0a35a3668f3834d434c9fb81a23c8`).
 
 The fixed public gitlink is the reviewed source for the following generated
 components. Only the ordinary generated files are consumed by product
 builds and source packages.
 
+- `rust-desktop-session` pairs a revocable UI session cookie with the current native window. The product controls sign-in, expiry, and permissions.
 - `python-release`: pure release build helper, not installed at runtime.
 - `python-elf-projection`: pure parsed dependency/ABI-floor projection for the
   native Debian packaging script; architecture and SONAME policy remain local.
