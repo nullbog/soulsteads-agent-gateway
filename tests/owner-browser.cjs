@@ -14,10 +14,19 @@ const password='test-only-'+randomBytes(20).toString('hex');
 const config=join(scratch,'gateway.json');
 const bootstrapFile=join(scratch,'bootstrap-key');
 const db=join(scratch,'operator.sqlite3');
-// A single inert example route fulfills the configuration schema. No workload is executed.
-writeFileSync(config,JSON.stringify({routes:{'fixture-read':{method:'GET',url:'https://example.com/status'}},agents:{'fixture-agent':['fixture-read']}}),{mode:0o600});
+// The consent flow ends with a local cancellation. No workload or provider request runs.
+writeFileSync(config,JSON.stringify({
+  routes:{'fixture-read':{method:'GET',url:'https://example.com/status'}},
+  agents:{'fixture-agent':['fixture-read']},
+  openbao:{address:'https://localhost:9',mount:'secret'},
+  connections:{google:{
+    client_id:'fixture-client',
+    client_secret:{path:'connector-clients/google',field:'secret'},
+    redirect_uri:'https://gateway.example.invalid/console/connections/callback'
+  }}
+}),{mode:0o600});
 writeFileSync(bootstrapFile,boot+'\n',{mode:0o600});
-const env={PATH:process.env.PATH,GATEWAY_OPERATOR_DB:db,GATEWAY_ADMIN_KEY_FILE:bootstrapFile,GATEWAY_ADMIN_BIND:'127.0.0.1:0',GATEWAY_AGENT_BIND:'127.0.0.1:0'};
+const env={PATH:process.env.PATH,GATEWAY_OPERATOR_DB:db,GATEWAY_ADMIN_KEY_FILE:bootstrapFile,GATEWAY_ADMIN_BIND:'127.0.0.1:0',GATEWAY_AGENT_BIND:'127.0.0.1:0',GATEWAY_OPENBAO_TOKEN:'fixture-unused-token'};
 const bin=resolve(process.env.GATEWAY_BIN || join(__dirname,'../target/debug/soulsteads-agent-gateway'));
 let instance, browser;
 const wait = ms=>new Promise(ok=>setTimeout(ok,ms));
@@ -46,7 +55,8 @@ async function pageFor(origin){
   // No browser requests may escape the single disposable local origin.
   await context.route('**/*',route=>route.request().url().startsWith(origin+'/') ? route.continue():route.abort());
   const page=await context.newPage();
-  await page.goto(origin+'/console');
+  const response=await page.goto(origin+'/console');
+  assert.equal(response.headers()['x-soulsteads-product'],'gateway');
   return page;
 }
 async function normalLogin(page,name='fixture-owner',pw=password){
@@ -69,9 +79,27 @@ async function logout(page){
   assert.equal(await page.locator('#workspace').isVisible(),false);
   assert.equal(await page.locator('#auth-panel').getByLabel('Password',{exact:true}).inputValue(),'');
 }
+async function cancelConnection(page,origin){
+  await page.getByRole('link',{name:'Connections',exact:true}).press('Enter');
+  const connect=page.getByRole('button',{name:'Connect Gmail',exact:true});
+  await connect.press('Enter');
+  const link=page.getByRole('link',{name:'Continue to Gmail (opens a new tab)',exact:true});
+  const url=new URL(await link.getAttribute('href'));
+  assert.equal(url.origin,'https://accounts.google.com');
+  assert.equal(await link.evaluate(node=>node===document.activeElement),true);
+  const popup=await page.context().newPage();
+  const callback=new URL('/console/connections/callback',origin);
+  callback.searchParams.set('error','access_denied');
+  callback.searchParams.set('state',url.searchParams.get('state'));
+  const response=await popup.goto(callback.href);
+  assert.equal(response.headers()['x-soulsteads-product'],'gateway');
+  await page.getByText('Authorization was declined or cancelled.',{exact:true}).waitFor();
+  assert.equal(await connect.evaluate(node=>node===document.activeElement),true);
+  await popup.close();
+}
 (async()=>{
   const origin=await start();
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,headless:true});
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:process.env.CHROMIUM_NO_SANDBOX!=='1',headless:true});
   const page=await pageFor(origin);
   const stale=await pageFor(origin);
   for(const candidate of [page,stale]){
@@ -101,6 +129,7 @@ async function logout(page){
   await second.getByRole('heading',{name:'Sign in',exact:true}).waitFor();
   assert.equal(await second.getByLabel('One-time enrollment code',{exact:true}).count(),0);
   await stale.context().close();
+  await cancelConnection(page,origin);
   await logout(page);
   await normalLogin(page);
   await logout(page);
@@ -112,7 +141,7 @@ async function logout(page){
   await normalLogin(reopened);
   await logout(reopened);
   await reopened.context().close();
-  console.log('Gateway actual compiled loopback + sandboxed Chromium: first owner created, code-first form, stale enrollment refused, logout confirmed, normal login/logout and restart persistence passed.');
+  console.log('Gateway actual compiled loopback + Chromium: owner enrollment, stale refusal, connection cancellation focus, logout, login and restart passed.');
 })().catch(err=>{
   let message=String(err?.stack||err);
   console.error(message.replaceAll(boot,'[test-only]').replaceAll(password,'[test-only]'));

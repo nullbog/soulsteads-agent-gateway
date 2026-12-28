@@ -29,7 +29,7 @@ function clearConnectedAccounts() {
   $('connect-providers').replaceChildren();
 }
 
-async function beginConnectedAccount(ctx, provider, reconnect = null) {
+async function beginConnectedAccount(ctx, provider, trigger, reconnect = null) {
   const status = $('connection-status');
   try {
     const pending = await api(ctx, `/v1/connections/${provider}/begin`, {
@@ -57,6 +57,7 @@ async function beginConnectedAccount(ctx, provider, reconnect = null) {
       if (session !== ctx || connectedAccountsChannel !== channel || data?.state !== state || data?.provider !== provider) return;
       channel.close();
       connectedAccountsChannel = null;
+      const restoreFocus = document.activeElement === link;
       $('connection-callback-link').replaceChildren();
       try {
         const result = await api(ctx, `/v1/connections/${provider}/finish`, {
@@ -70,7 +71,11 @@ async function beginConnectedAccount(ctx, provider, reconnect = null) {
         await loadConnectedAccounts(ctx);
         if (session === ctx) status.textContent = `${details.label} connected. Choose which workloads can use it.`;
       } catch (error) {
-        if (session === ctx) status.textContent = data.code ? error.message : 'Authorization was declined or cancelled.';
+        if (session !== ctx) return;
+        status.textContent = data.code ? error.message : 'Authorization was declined or cancelled.';
+        if (restoreFocus && document.activeElement === document.body && trigger.isConnected) {
+          trigger.focus();
+        }
       }
     });
   } catch (error) {
@@ -126,7 +131,7 @@ async function loadConnectedAccounts(ctx) {
   if (!current()) return;
   const providers = Object.keys(result.providers);
   $('connect-providers').replaceChildren(...providers.map(provider =>
-    button(`Connect ${connectionProviders[provider].label}`, () => beginConnectedAccount(ctx, provider))));
+    button(`Connect ${connectionProviders[provider].label}`, event => beginConnectedAccount(ctx, provider, event.currentTarget))));
 
   list('connected-account-list', result.connections,
     providers.length ? 'No connected accounts.' : 'Provider setup is required.', item => {
@@ -134,7 +139,7 @@ async function loadConnectedAccounts(ctx) {
       controls.className = 'actions';
       const details = connectionProviders[item.provider];
       const configured = result.providers[item.provider];
-      if (configured) controls.append(button('Reconnect', () => beginConnectedAccount(ctx, item.provider, item.id)));
+      if (configured) controls.append(button('Reconnect', event => beginConnectedAccount(ctx, item.provider, event.currentTarget, item.id)));
       if (item.active) {
         controls.append(button('Disconnect', async () => {
           if (session !== ctx || !window.confirm(`Disconnect ${item.name}?`)) return;
