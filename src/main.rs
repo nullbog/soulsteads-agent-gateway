@@ -63,6 +63,7 @@ mod provider_http;
 #[cfg(test)]
 mod provider_tests;
 mod request_rules;
+mod service_cli;
 mod settings_storage;
 mod storage_cli;
 #[cfg(test)]
@@ -1331,11 +1332,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     match config_path.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("-h" | "--help") => {
             println!(
-                "{USAGE}\n       (default: ~/.soulsteads/gateway/gateway.json; system service: /etc/soulsteads/gateway/gateway.json)\n       soulsteads-agent-gateway app --help\n       soulsteads-agent-gateway storage --help\n       soulsteads-agent-gateway --version\n       soulsteads-agent-gateway -h | --help"
+                "{USAGE}\n       (default: ~/.soulsteads/gateway/gateway.json; system service: /etc/soulsteads/gateway/gateway.json)\n       soulsteads-agent-gateway app --help\n       soulsteads-agent-gateway service --help\n       soulsteads-agent-gateway storage --help\n       soulsteads-agent-gateway --version\n       soulsteads-agent-gateway -h | --help"
             );
             return Ok(());
         }
         Some("storage") => return storage_cli::run().await,
+        Some("service") => return service_cli::run().map_err(Into::into),
         Some("app") => {
             use clap::Parser;
             #[derive(Parser)]

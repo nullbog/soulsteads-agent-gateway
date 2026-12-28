@@ -45,6 +45,21 @@ Run from the checkout on Linux with systemd 247 or newer, Bash, OpenSSL, and the
 scripts/install-service.sh --user install
 ```
 
+The current Gateway CLI also manages the user service directly:
+
+```sh
+soulsteads-agent-gateway service install
+soulsteads-agent-gateway service enable
+soulsteads-agent-gateway service start
+soulsteads-agent-gateway service status --json
+```
+
+Pass `--start` to the installation command to start the service during
+installation. Use `service stop` and `service restart` to control the listener,
+and `service disable` to turn off start at login. `service uninstall --yes`
+removes the user service definition and preserves the private Gateway policy
+and data. On macOS these commands manage the user LaunchAgent.
+
 On a fresh user install, create your owner username and password in the browser
 opened by setup. If needed, open `~/.soulsteads/gateway/open-setup.html` on that
 computer. The launcher expires after 15 minutes. For manual enrollment, run

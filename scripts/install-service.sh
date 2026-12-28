@@ -10,12 +10,13 @@ usage() {
     cat >&2 <<'USAGE'
 Install the Soulsteads Agent Gateway service to give agents scoped access to external tools.
 
-Usage: install-service.sh [--require-setup-code] --user|--system install|update [BINARY]
+Usage: install-service.sh [--require-setup-code] [--defer-start] --user|--system install|update [BINARY]
        install-service.sh --user|--system uninstall
 
 --user manages your own systemd instance. Run --system as root (for example via sudo).
 Fresh user installs open a private local owner setup launcher when a desktop is available.
 Use --require-setup-code to enroll manually. System and remote installations use a setup code.
+Use --defer-start to publish the definition without starting the service.
 Pass the installed Gateway binary, or put it on PATH. Save your private policy before installing.
 Uninstall removes the managed unit (and system-service copy). Shared user commands, configuration and state are preserved.
 Documentation: https://github.com/soulsteads/soulsteads-agent-gateway/blob/main/docs/service.md
@@ -220,10 +221,14 @@ restore_file() {
 
 manage() {
     local require_setup_code=false
-    if [[ ${1:-} = --require-setup-code ]]; then
-        require_setup_code=true
-        shift
-    fi
+    local defer_start=false
+    while :; do
+        case ${1:-} in
+            --require-setup-code) require_setup_code=true; shift ;;
+            --defer-start) defer_start=true; shift ;;
+            *) break ;;
+        esac
+    done
     [[ $# -ge 2 && $# -le 3 ]] || usage
     scope=$1
     case "$scope" in --user|--system) ;; *) usage ;; esac
@@ -349,7 +354,7 @@ manage() {
         fi
         mv -T -- "$unit_stage" "$unit"
     fi
-    if ! activate_unit "$unit_changed" "$restart"; then
+    if [[ $defer_start = false ]] && ! activate_unit "$unit_changed" "$restart"; then
         if [[ $unit_changed = true && ! -e $old_unit ]]; then
             "${manager[@]}" disable --now "$service.service" || true
         fi
@@ -369,9 +374,13 @@ manage() {
         [[ ! -e $stage ]] || rm -- "$stage"
     done
     trap - EXIT
-    show_next_steps
+    if [[ $defer_start = true ]]; then
+        printf 'Installed %s. Start it with soulsteads-agent-gateway service start.\n' "$unit"
+    else
+        show_next_steps
+    fi
 }
 
-if [[ ${BASH_SOURCE[0]} = "$0" ]]; then
+if [[ ${BASH_SOURCE[0]:-$0} = "$0" ]]; then
     manage "$@"
 fi

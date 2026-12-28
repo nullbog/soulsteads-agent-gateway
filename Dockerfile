@@ -3,6 +3,7 @@ ARG CARGO_BUILD_JOBS=4
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY scripts/install-service.sh scripts/install-launch-agent.py ./scripts/
 COPY vendor/soulsteads-platform ./vendor/soulsteads-platform
 RUN cargo build --locked --release
 
