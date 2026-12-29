@@ -148,3 +148,5 @@ jobs:
           docker build --tag soulsteads-agent-gateway:ci .
       - name: Test packaged gateway with no external network
         run: bash scripts/package-smoke.sh soulsteads-agent-gateway:ci
+      - name: Check Compose health and browser opt-out
+        run: bash scripts/compose-ui-smoke.sh soulsteads-agent-gateway:ci

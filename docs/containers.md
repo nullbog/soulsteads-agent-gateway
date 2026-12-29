@@ -216,5 +216,12 @@ Add `--env SOULSTEADS_WEB_UI=false` to the gateway container, or pass
 and local browser setup. When overriding this image's command, specify the
 executable as well: append `soulsteads-agent-gateway --no-web-ui` and the
 configuration path after the image name. The admin and agent APIs retain their existing
-access controls; OAuth callback endpoints remain available. In Compose, set this
-variable explicitly in the gateway service environment. Restart to change modes.
+access controls. OAuth callback endpoints remain available.
+
+For the bundled Compose deployment, recreate the service with the selected mode.
+
+```sh
+SOULSTEADS_WEB_UI=false docker compose up -d --no-build --force-recreate gateway
+```
+
+Set the variable to `true` and recreate the service to restore browser access.

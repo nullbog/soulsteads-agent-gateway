@@ -6,6 +6,7 @@ services:
     environment:
       GATEWAY_ADMIN_KEY: ${GATEWAY_ADMIN_KEY:?generate a random admin key first}
       GATEWAY_AGENT_BIND: 0.0.0.0:8080
+      SOULSTEADS_WEB_UI: "${SOULSTEADS_WEB_UI-true}"
     networks:
       - agents
       - uplink
