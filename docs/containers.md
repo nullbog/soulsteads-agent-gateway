@@ -173,6 +173,8 @@ This test mounts the Pi distribution with a disposable home directory and starts
 
 Add `--env SOULSTEADS_WEB_UI=false` to the gateway container, or pass
 `--no-web-ui` before or after the configuration path, to disable console pages
-and local browser setup. The admin and agent APIs retain their existing access
-controls; OAuth callback endpoints remain available. In Compose, set this
+and local browser setup. When overriding this image's command, specify the
+executable as well: append `soulsteads-agent-gateway --no-web-ui` and the
+configuration path after the image name. The admin and agent APIs retain their existing
+access controls; OAuth callback endpoints remain available. In Compose, set this
 variable explicitly in the gateway service environment. Restart to change modes.
