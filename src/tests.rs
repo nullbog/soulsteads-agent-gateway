@@ -1349,3 +1349,34 @@ fn bootstrap_credentials_accept_one_bounded_file_source() {
     assert!(bootstrap_key(None, file()).is_err());
     std::fs::remove_file(path).unwrap();
 }
+
+#[tokio::test]
+async fn no_web_ui_hides_console_but_keeps_admin_api() {
+    let (admin, _agent, _hits, task) = fixture().await;
+    let app = without_web_ui(admin);
+    for path in ["/console", "/console/app.js", "/setup/open"] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = request(&app, "POST", "/v1/keys", None, Some("{}")).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let (_key, _id) = issue(&app, "reader", &["read"], 120).await;
+    task.abort();
+}
+
+#[test]
+fn server_arguments_support_ui_opt_out_before_or_after_config() {
+    for args in [
+        vec!["--no-web-ui", "gateway.json"],
+        vec!["gateway.json", "--no-web-ui"],
+    ] {
+        let (config, disabled) = server_args(args.into_iter().map(Into::into)).unwrap();
+        assert_eq!(config.unwrap(), std::path::PathBuf::from("gateway.json"));
+        assert!(disabled);
+    }
+    assert!(server_args(["--unknown".into()]).is_err());
+}
