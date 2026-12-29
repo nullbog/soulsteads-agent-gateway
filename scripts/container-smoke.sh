@@ -17,10 +17,12 @@ name="agent-gateway-smoke-$(openssl rand -hex 8)"
 agents="$name-agents"
 uplink="$name-uplink"
 probe="$name-probe"
-created_agents=0 created_uplink=0 created_gateway=0 created_probe=0
+api_only="$name-api-only"
+created_agents=0 created_uplink=0 created_gateway=0 created_probe=0 created_api_only=0
 cleanup() {
   local rc=$?
   set +e
+  if (( created_api_only )); then "$engine" rm -f "$api_only" >/dev/null || rc=1; fi
   if (( created_probe )); then "$engine" rm -f "$probe" >/dev/null || rc=1; fi
   if (( created_gateway )); then "$engine" rm -f "$name" >/dev/null || rc=1; fi
   if (( created_uplink )); then "$engine" network rm "$uplink" >/dev/null || rc=1; fi
@@ -107,3 +109,23 @@ status=$(printf 'Authorization: Bearer %s\n' "$key" |
   agent_curl -H @- --output /dev/null --write-out '%{http_code}' "$api/rust-repo")
 [[ $status == 401 ]]
 printf 'Revoked key rejected (401).\n'
+
+# A separate network-disabled process verifies the UI opt-out and retains the
+# same admin authorization; no real workload traffic is sent in this check.
+GATEWAY_ADMIN_KEY=$GATEWAY_ADMIN_KEY "$engine" create --pull=never --name "$api_only" \
+  --network none --init --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --env GATEWAY_ADMIN_KEY --env SOULSTEADS_WEB_UI=false "$image" >/dev/null
+created_api_only=1
+"$engine" start "$api_only" >/dev/null
+for attempt in {1..30}; do
+  status=$("$engine" exec "$api_only" curl -s --max-time 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/console || :)
+  [[ $status == 404 ]] && break
+  sleep 0.2
+done
+[[ $status == 404 ]]
+[[ $("$engine" exec "$api_only" curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/console/app.js) == 404 ]]
+[[ $("$engine" exec "$api_only" curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/console/inventory) == 401 ]]
+status=$(printf 'Authorization: Bearer %s\n' "$GATEWAY_ADMIN_KEY" | "$engine" exec -i "$api_only" curl -s --max-time 5 -H @- -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/console/inventory)
+[[ $status == 200 ]]
+[[ $("$engine" exec "$api_only" id -u) == 65534 ]]
+printf 'API-only mode hides console assets and preserves authenticated admin access.\n'

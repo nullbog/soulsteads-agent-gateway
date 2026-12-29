@@ -163,3 +163,11 @@ QUALIFICATION_MODEL_URL=http://localhost:8000/v1 \
 ```
 
 This test mounts the Pi distribution with a disposable home directory and starts it with one read-only tool. The tool obtains a scoped key via mutual TLS and calls the generated client. Pi uses a Unix socket for the local model exchange. The relay forwards only the chat completions route to the configured loopback server. The test verifies the native Pi tool call and final answer, `rust-lang/rust`, from the live GitHub route, and checks the saved process output for workload bearer keys and private PEM keys before deleting it.
+
+### API-only mode
+
+Add `--env SOULSTEADS_WEB_UI=false` to the gateway container, or pass
+`--no-web-ui` before or after the configuration path, to disable console pages
+and local browser setup. The admin and agent APIs retain their existing access
+controls; OAuth callback endpoints remain available. In Compose, set this
+variable explicitly in the gateway service environment. Restart to change modes.
