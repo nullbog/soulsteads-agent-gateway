@@ -19,6 +19,11 @@ image=localhost/soulsteads-agent-gateway:poc
 bash scripts/container-smoke.sh "$engine" "$image"
 ```
 
+For a local-only Docker Compose readiness and UI-mode check, run
+`bash scripts/compose-ui-smoke.sh "$image"`. It uses a disposable Compose
+project, verifies both console modes and admin authentication, and does not
+send workload requests to an external upstream.
+
 The smoke test requires `jq`, `openssl`, host DNS resolution for GitHub, and outbound access from the gateway to GitHub. It pins the resolved address only inside the test gateway. It creates and removes its own networks and containers. It verifies a permitted request, a denied route, an unreachable admin listener, a blocked direct public IPv4 connection, and key revocation. On Docker, use an engine with the `isolated` bridge gateway mode. With Podman, use Linux Podman with the Netavark network backend and a container init such as `catatonit`.
 
 The script exits nonzero if the engine reports a cleanup error, even if all runtime checks passed. If rootless Podman reports a network-namespace teardown error, check for remaining resources named `agent-gateway-smoke-*` before rerunning. Do not prune a shared engine to clear a test error.
@@ -71,7 +76,7 @@ To remove this demo after detaching any agents:
 unset GATEWAY_ADMIN_KEY
 ```
 
-Docker users can also use the repository's [Compose file](../compose.yaml): generate `GATEWAY_ADMIN_KEY` as above and run `docker compose up -d --build`. The Compose service uses the same separate agent and uplink networks and leaves ports unpublished.
+Docker users can also use the repository's [Compose file](../compose.yaml): generate `GATEWAY_ADMIN_KEY` as above and run `docker compose up -d --build`. The Compose service uses the same separate agent and uplink networks and leaves ports unpublished. Its health check expects the unauthenticated admin inventory endpoint to reject access with HTTP 401; this checks listener and authorization readiness, not upstream service availability.
 
 ## Restricted Docker deployment
 
