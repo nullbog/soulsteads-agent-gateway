@@ -1374,9 +1374,11 @@ fn server_arguments_support_ui_opt_out_before_or_after_config() {
         vec!["--no-web-ui", "gateway.json"],
         vec!["gateway.json", "--no-web-ui"],
     ] {
-        let (config, disabled) = server_args(args.into_iter().map(Into::into)).unwrap();
+        let (config, disabled) = server_args(args.into_iter().map(Into::into));
         assert_eq!(config.unwrap(), std::path::PathBuf::from("gateway.json"));
         assert!(disabled);
     }
-    assert!(server_args(["--unknown".into()]).is_err());
+    let (config, disabled) = server_args(["--unknown".into(), "--help".into()]);
+    assert_eq!(config.unwrap(), std::path::PathBuf::from("--unknown"));
+    assert!(!disabled);
 }

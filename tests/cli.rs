@@ -10,7 +10,7 @@ fn gateway(args: &[&str]) -> Output {
 
 #[test]
 fn help_and_version_exit_early_without_configuration() {
-    let usage = "usage: soulsteads-agent-gateway <config.json>";
+    let usage = "usage: soulsteads-agent-gateway [--no-web-ui] [config.json]";
     for flag in ["-h", "--help"] {
         let output = gateway(&[flag]);
         assert!(output.status.success(), "{output:?}");

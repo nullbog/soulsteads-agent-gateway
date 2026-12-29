@@ -1322,19 +1322,19 @@ fn without_web_ui(app: Router) -> Router {
 
 fn server_args(
     args: impl IntoIterator<Item = std::ffi::OsString>,
-) -> Result<(Option<std::path::PathBuf>, bool), &'static str> {
+) -> (Option<std::path::PathBuf>, bool) {
     let mut config = None;
     let mut no_web_ui = false;
     for arg in args {
         if arg == "--no-web-ui" {
             no_web_ui = true;
-        } else if config.is_none() && !arg.to_string_lossy().starts_with('-') {
+        } else if config.is_none() {
+            // The historical CLI treats the first unrecognised argument as
+            // the config path and ignores subsequent arguments.
             config = Some(arg.into());
-        } else {
-            return Err("usage: soulsteads-agent-gateway [--no-web-ui] [config.json]");
         }
     }
-    Ok((config, no_web_ui))
+    (config, no_web_ui)
 }
 
 fn bootstrap_key(
@@ -1436,7 +1436,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {}
     }
-    let (config_path, no_web_ui) = server_args(env::args_os().skip(1))?;
+    let (config_path, no_web_ui) = server_args(env::args_os().skip(1));
     let web_ui = if no_web_ui {
         false
     } else {
