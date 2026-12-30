@@ -78,46 +78,6 @@ unset GATEWAY_ADMIN_KEY
 
 Docker users can also use the repository's [Compose file](../compose.yaml): generate `GATEWAY_ADMIN_KEY` as above and run `docker compose up -d --build`. The Compose service uses the same separate agent and uplink networks and leaves ports unpublished. Its health check expects the unauthenticated admin inventory endpoint to reject access with HTTP 401; this checks listener and authorization readiness, not upstream service availability.
 
-## Open the local console
-
-The isolated demo and Compose topology above deliberately do not publish the
-admin listener, so `http://127.0.0.1:8081/console` on the host does not reach
-that container. To try the browser console on **native Linux**, use a separate,
-trusted demo container with host networking instead. Stop the earlier demo and
-check that host ports 8080 and 8081 are free first. Host networking shares the
-host network namespace and does **not** provide the isolated workload bridge;
-never run untrusted agents in this container or treat it as the restricted
-deployment below. Keep both listeners on loopback.
-
-```sh
-export GATEWAY_ADMIN_KEY=$(openssl rand -hex 32)
-"$engine" run -d --name gateway-local-console --network host \
-  --env GATEWAY_ADMIN_KEY \
-  --env GATEWAY_ADMIN_BIND=127.0.0.1:8081 \
-  --env GATEWAY_AGENT_BIND=127.0.0.1:8080 \
-  --init --read-only --cap-drop ALL --security-opt no-new-privileges \
-  "$image"
-```
-
-Open <http://127.0.0.1:8081/console> on the host and sign in with the private
-demo admin key. Under **Workload keys**, select `demo-reader`, choose
-`rust-repo`, and issue a short-lived key. The key is shown once; hide it and
-deliver it only over a trusted channel. Issuing it does not contact GitHub.
-This unmanaged demo keeps workload grants in memory; they do not survive a
-restart. For persistent operator accounts and audit, provision the private
-operator database and use the [managed setup](first-run.md) and the restricted
-deployment guidance below. Host networking here is not equivalent on Docker
-Desktop or Podman machine.
-
-When finished, stop and remove only this demo container and clear the shell's
-key variable:
-
-```sh
-"$engine" stop --time 30 gateway-local-console
-"$engine" rm gateway-local-console
-unset GATEWAY_ADMIN_KEY
-```
-
 ## Restricted Docker deployment
 
 Use a Linux Docker Engine with isolated bridge gateway mode and kernel nftables support. Run each workload with its own container network namespace. Place one trust group on each internal bridge. Build with the same Dockerfile and use the packaged `restricted-network` entrypoint for both processes.

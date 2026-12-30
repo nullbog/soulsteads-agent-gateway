@@ -1352,19 +1352,35 @@ fn bootstrap_credentials_accept_one_bounded_file_source() {
 
 #[tokio::test]
 async fn no_web_ui_hides_console_but_keeps_admin_api() {
-    let (admin, _agent, _hits, task) = fixture().await;
+    let (admin, _agent, hits, task) = fixture().await;
     let app = without_web_ui(admin);
-    for path in ["/console", "/console/app.js", "/setup/open"] {
+    for (method, path) in [
+        ("GET", "/console"),
+        ("GET", "/console/app.js"),
+        ("GET", "/console/dashboard.css"),
+        ("POST", "/setup/open"),
+    ] {
         let response = app
             .clone()
-            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
     }
+    let response = request(&app, "GET", "/v1/console/inventory", None, None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = request(&app, "GET", "/v1/console/inventory", Some(ADMIN), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
     let response = request(&app, "POST", "/v1/keys", None, Some("{}")).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let (_key, _id) = issue(&app, "reader", &["read"], 120).await;
+    assert_eq!(hits.load(Ordering::Relaxed), 0);
     task.abort();
 }
 

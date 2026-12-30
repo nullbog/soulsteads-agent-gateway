@@ -49,51 +49,6 @@ The model smoke requires the configured local inference server. The OpenBao chec
 
 Operator accounts, policy and model revisions, workload enrollments, autofill enablement, connected-account metadata, operation receipts and audit events persist in SQLite. Connected-account refresh grants persist in OpenBao. Short-lived workload keys, operator sessions and pending approvals expire on restart. The original in-memory OAuth and Fixture Portal enrollments require re-enrollment after restart. Provider account qualification used synthetic credentials. Production owners supply their own PKI, IdP, OpenBao policies, approved origins and provider registrations. [Deployment](containers.md) · [Provider custody](provider-custody.md)
 
-## Offline approved-write source check
-
-On a source checkout, the following check uses loopback-only HTTP listeners,
-a disposable operator database and a controlled local write fixture:
-
-```sh
-cargo test --locked offline_named_write_requires_approval_and_retains_audit_receipt
-```
-
-The test loads an ordinary named POST policy, confirms the production policy
-loader rejects the local HTTP destination, then rewires that route only inside
-`#[cfg(test)]` to the local fixture. A scoped workload requests the write, an
-owner inspects and approves it, and the approved retry produces exactly one
-fixture-owned receipt. A replay returns the existing succeeded operation status
-without a second write. After the Gateway listeners restart with the same
-operator database, the test retrieves the retained operation receipt and the
-request and approval audit records, and compares their identifiers. It checks
-that the audit export does not contain credentials or the fixture receipt body.
-The fixture's receipt file and the Gateway's operation and audit records are
-distinct evidence: the Gateway does not persist upstream response bodies.
-
-This is a source-test-only, non-production fixture. It does not demonstrate the
-packaged binary, container network isolation, mTLS workload ingress, a controlled
-upstream under production destination validation, or a released image. Keep
-[#5](https://github.com/soulsteads/soulsteads-agent-gateway/issues/5) open until
-those deployment-specific requirements and a verified release image are covered.
-
-## Consumer release observation (2026-12-29)
-
-On Linux x86_64 with glibc 2.39, the official `main/install.sh` default installer
-completed in a disposable private home, reported stable v0.2.0 and did not start
-a service. The published `SHA256SUMS` verified the v0.2.0 Linux x86_64 archive
-(`4dfe628f08166abbeeb8fb5f68215ff0eb6e481d32e3700d4f14a3013c59d4dd`); the
-installed binary matched the archive's binary SHA-256
-`30cc416d48dbb9b6fcf712b10bf6d60ef94f4a2ee2b05f36fbe92baff34dbcec`. The
-installed binary started with the v0.2.0 example policy on isolated loopback
-listeners: its console returned 200, anonymous inventory returned 401 and
-inventory with the disposable admin credential returned 200. No provider request
-was made. `--version` reported 0.2.0; `--help` was treated as a configuration
-path and failed on that release, while current source implements help.
-The v0.3.0 release was a prerelease with native archives and Debian packages.
-Neither release's listed assets contained an OCI image; the public organization
-package lookup returned 404 during this check, which does not rule out a private
-image. No released image digest was established or published by this check.
-
 ## Open production qualification gates
 
 The fixture and release evidence above is not a substitute for the following deployment-specific acceptance records. Keep the corresponding issue open until its remaining criteria are demonstrated. Do not use real accounts or production credentials in PR CI.
