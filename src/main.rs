@@ -1307,6 +1307,36 @@ fn routers(app: App) -> (Router, Router) {
     )
 }
 
+fn without_web_ui(app: Router) -> Router {
+    app.layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            let path = request.uri().path();
+            if path == "/console" || path.starts_with("/console/") || path == "/setup/open" {
+                StatusCode::NOT_FOUND.into_response()
+            } else {
+                next.run(request).await
+            }
+        },
+    ))
+}
+
+fn server_args(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> (Option<std::path::PathBuf>, bool) {
+    let mut config = None;
+    let mut no_web_ui = false;
+    for arg in args {
+        if arg == "--no-web-ui" {
+            no_web_ui = true;
+        } else if config.is_none() {
+            // The historical CLI treats the first unrecognised argument as
+            // the config path and ignores subsequent arguments.
+            config = Some(arg.into());
+        }
+    }
+    (config, no_web_ui)
+}
+
 fn bootstrap_key(
     environment: Option<std::ffi::OsString>,
     file: Option<std::ffi::OsString>,
@@ -1338,7 +1368,7 @@ fn bootstrap_key(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "usage: soulsteads-agent-gateway <config.json>";
+    const USAGE: &str = "usage: soulsteads-agent-gateway [--no-web-ui] [config.json]";
     let config_path = env::args_os().nth(1);
     match config_path.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("-h" | "--help") => {
@@ -1406,6 +1436,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {}
     }
+    let (config_path, no_web_ui) = server_args(env::args_os().skip(1));
+    let web_ui = if no_web_ui {
+        false
+    } else {
+        match env::var("SOULSTEADS_WEB_UI").as_deref() {
+            Ok("true" | "1") | Err(env::VarError::NotPresent) => true,
+            Ok("false" | "0") => false,
+            _ => return Err("SOULSTEADS_WEB_UI must be true, false, 1, or 0".into()),
+        }
+    };
     use tracing_subscriber::{
         Layer, filter::Targets, layer::SubscriberExt, util::SubscriberInitExt,
     };
@@ -1421,7 +1461,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )
         .init();
     let config_path = match config_path {
-        Some(path) => std::path::PathBuf::from(path),
+        Some(path) => path,
         None => {
             let home = std::path::PathBuf::from(env::var_os("HOME").ok_or(USAGE)?);
             if !home.is_absolute() {
@@ -1516,10 +1556,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let admin_listener = TcpListener::bind(admin_addr).await?;
     let agent_listener = TcpListener::bind(agent_addr).await?;
     let local_admin = admin_listener.local_addr()?;
-    if local_admin.ip() == std::net::Ipv4Addr::LOCALHOST {
+    if web_ui && local_admin.ip() == std::net::Ipv4Addr::LOCALHOST {
         app.desktop_listener = desktop_browser::Listener(Some(local_admin.port()));
     }
-    let local_registration_eligible = !production
+    let local_registration_eligible = web_ui
+        && !production
         && !rustix::process::geteuid().is_root()
         && tls.is_none()
         && local_admin.ip() == std::net::Ipv4Addr::LOCALHOST
@@ -1587,6 +1628,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     let (admin, agent) = routers(app);
+    let admin = if web_ui { admin } else { without_web_ui(admin) };
     tracing::info!(admin = %local_admin, agent = %agent_listener.local_addr()?, "gateway listening");
     tokio::select! {
         result = axum::serve(admin_listener, admin.clone()) => result?,

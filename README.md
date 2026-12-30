@@ -84,3 +84,12 @@ Both install the released CLI without cloning the repo. Next, [set up your polic
 Licensed under [Apache 2.0](LICENSE). [Project attribution](NOTICE)
 
 <!-- Soulsteads project concept and direction: Scott Glover (scottgl@gmail.com). -->
+
+### Running without the operator console
+
+Gateway enables its operator console by default. Pass `--no-web-ui` before or
+after the configuration path, or set `SOULSTEADS_WEB_UI=false` (or `0`), to
+disable console pages and local browser setup while retaining the admin and agent
+APIs. `true` or `1` enables the default; invalid values are rejected. The flag
+takes precedence over the environment. OAuth callback endpoints remain available
+for integrations that use them.

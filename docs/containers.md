@@ -19,6 +19,11 @@ image=localhost/soulsteads-agent-gateway:poc
 bash scripts/container-smoke.sh "$engine" "$image"
 ```
 
+For a local-only Docker Compose readiness and UI-mode check, run
+`bash scripts/compose-ui-smoke.sh "$image"`. It uses a disposable Compose
+project, verifies both console modes and admin authentication, and does not
+send workload requests to an external upstream.
+
 The smoke test requires `jq`, `openssl`, host DNS resolution for GitHub, and outbound access from the gateway to GitHub. It pins the resolved address only inside the test gateway. It creates and removes its own networks and containers. It verifies a permitted request, a denied route, an unreachable admin listener, a blocked direct public IPv4 connection, and key revocation. On Docker, use an engine with the `isolated` bridge gateway mode. With Podman, use Linux Podman with the Netavark network backend and a container init such as `catatonit`.
 
 The script exits nonzero if the engine reports a cleanup error, even if all runtime checks passed. If rootless Podman reports a network-namespace teardown error, check for remaining resources named `agent-gateway-smoke-*` before rerunning. Do not prune a shared engine to clear a test error.
@@ -71,7 +76,7 @@ To remove this demo after detaching any agents:
 unset GATEWAY_ADMIN_KEY
 ```
 
-Docker users can also use the repository's [Compose file](../compose.yaml): generate `GATEWAY_ADMIN_KEY` as above and run `docker compose up -d --build`. The Compose service uses the same separate agent and uplink networks and leaves ports unpublished.
+Docker users can also use the repository's [Compose file](../compose.yaml): generate `GATEWAY_ADMIN_KEY` as above and run `docker compose up -d --build`. The Compose service uses the same separate agent and uplink networks and leaves ports unpublished. Its health check expects the unauthenticated admin inventory endpoint to reject access with HTTP 401; this checks listener and authorization readiness, not upstream service availability.
 
 ## Restricted Docker deployment
 
@@ -163,3 +168,20 @@ QUALIFICATION_MODEL_URL=http://localhost:8000/v1 \
 ```
 
 This test mounts the Pi distribution with a disposable home directory and starts it with one read-only tool. The tool obtains a scoped key via mutual TLS and calls the generated client. Pi uses a Unix socket for the local model exchange. The relay forwards only the chat completions route to the configured loopback server. The test verifies the native Pi tool call and final answer, `rust-lang/rust`, from the live GitHub route, and checks the saved process output for workload bearer keys and private PEM keys before deleting it.
+
+### API-only mode
+
+Add `--env SOULSTEADS_WEB_UI=false` to the gateway container, or pass
+`--no-web-ui` before or after the configuration path, to disable console pages
+and local browser setup. When overriding this image's command, specify the
+executable as well: append `soulsteads-agent-gateway --no-web-ui` and the
+configuration path after the image name. The admin and agent APIs retain their existing
+access controls. OAuth callback endpoints remain available.
+
+For the bundled Compose deployment, recreate the service with the selected mode.
+
+```sh
+SOULSTEADS_WEB_UI=false docker compose up -d --no-build --force-recreate gateway
+```
+
+Set the variable to `true` and recreate the service to restore browser access.
